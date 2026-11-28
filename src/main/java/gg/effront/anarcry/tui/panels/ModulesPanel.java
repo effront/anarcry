@@ -16,21 +16,19 @@ import gg.effront.anarcry.scanner.ScanConfig;
 import gg.effront.anarcry.scanner.ScanContext;
 import gg.effront.anarcry.scanner.ScanRunner;
 import gg.effront.anarcry.scanner.SuppressionLoader;
-import gg.effront.anarcry.scanner.util.TargetUtil;
 import gg.effront.anarcry.scanner.auth.AuthException;
 import gg.effront.anarcry.scanner.auth.CredentialStore;
 import gg.effront.anarcry.scanner.auth.ProviderDetector;
 import gg.effront.anarcry.scanner.auth.harvester.Harvester;
 import gg.effront.anarcry.scanner.auth.harvester.HarvesterRegistry;
+import gg.effront.anarcry.scanner.util.TargetUtil;
 import gg.effront.anarcry.scanner.util.WafState;
 import gg.effront.anarcry.tui.PasteableTextBox;
-
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
-
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -176,6 +174,10 @@ public class ModulesPanel extends Panel {
         Button noneBtn = new Button("none", () -> allModuleChecks.forEach(c -> c.setChecked(false)));
         Button passiveBtn = new Button("passive", this::selectPassiveOnly);
         Button reconBtn = new Button("recon", this::selectRecon);
+        Button injectBtn = new Button("inject", this::selectInject);
+        Button apiBtn = new Button("api", this::selectApi);
+        Button infraBtn = new Button("infra", this::selectInfra);
+        Button owaspBtn = new Button("owasp", this::selectOwasp);
         togglePanel.addComponent(allBtn);
         togglePanel.addComponent(new Label("|"));
         togglePanel.addComponent(noneBtn);
@@ -183,6 +185,14 @@ public class ModulesPanel extends Panel {
         togglePanel.addComponent(passiveBtn);
         togglePanel.addComponent(new Label("|"));
         togglePanel.addComponent(reconBtn);
+        togglePanel.addComponent(new Label("|"));
+        togglePanel.addComponent(injectBtn);
+        togglePanel.addComponent(new Label("|"));
+        togglePanel.addComponent(apiBtn);
+        togglePanel.addComponent(new Label("|"));
+        togglePanel.addComponent(infraBtn);
+        togglePanel.addComponent(new Label("|"));
+        togglePanel.addComponent(owaspBtn);
         addComponent(togglePanel);
 
         addComponent(new EmptySpace(new TerminalSize(1, 1)));
@@ -205,44 +215,64 @@ public class ModulesPanel extends Panel {
         addComponent(pqcCheck);
 
         addComponent(new EmptySpace(new TerminalSize(1, 1)));
-        Label webLabel = new Label("── WEB ─────────────────");
-        webLabel.setForegroundColor(com.googlecode.lanterna.TextColor.ANSI.YELLOW);
-        addComponent(webLabel);
-        addComponent(corsCheck);
-        addComponent(oauthCheck);
-        addComponent(openRedirectCheck);
-        addComponent(ssrfCheck);
-        addComponent(graphqlCheck);
+        Label injLabel = new Label("── INJECTION ───────────");
+        injLabel.setForegroundColor(com.googlecode.lanterna.TextColor.ANSI.YELLOW);
+        addComponent(injLabel);
+        addComponent(sqliCheck);
+        addComponent(nosqliCheck);
+        addComponent(xssCheck);
+        addComponent(sstiCheck);
+        addComponent(cmdInjectionCheck);
         addComponent(crlfCheck);
         addComponent(xxeCheck);
-        addComponent(sstiCheck);
-        addComponent(hostHeaderCheck);
-        addComponent(actuatorCheck);
-        addComponent(massAssignCheck);
-        addComponent(cachePoisoningCheck);
-        addComponent(reqSmugglingCheck);
-        addComponent(sqliCheck);
-        addComponent(xssCheck);
         addComponent(lfiCheck);
-        addComponent(cmdInjectionCheck);
-        addComponent(csrfCheck);
-        addComponent(secretsCheck);
-        addComponent(raceConditionCheck);
-        addComponent(nosqliCheck);
-        addComponent(deserializationCheck);
-        addComponent(fileUploadCheck);
-        addComponent(subTakeoverCheck);
-        addComponent(webSocketCheck);
-        addComponent(protoPollutionCheck);
-        addComponent(cloudMisconfigCheck);
-        addComponent(frameworkConfigCheck);
-        addComponent(jsAnalyzerCheck);
-        addComponent(domSinksCheck);
-        addComponent(swaggerDiscoveryCheck);
+
+        addComponent(new EmptySpace(new TerminalSize(1, 1)));
+        Label authLabel = new Label("── AUTH & ACCESS ───────");
+        authLabel.setForegroundColor(com.googlecode.lanterna.TextColor.ANSI.MAGENTA);
+        addComponent(authLabel);
+        addComponent(oauthCheck);
         addComponent(idorCheck);
         addComponent(idorCrossTenantCheck);
         addComponent(authFlowCheck);
+        addComponent(csrfCheck);
+        addComponent(massAssignCheck);
+
+        addComponent(new EmptySpace(new TerminalSize(1, 1)));
+        Label httpLabel = new Label("── HTTP & TRANSPORT ────");
+        httpLabel.setForegroundColor(com.googlecode.lanterna.TextColor.ANSI.CYAN);
+        addComponent(httpLabel);
+        addComponent(corsCheck);
+        addComponent(hostHeaderCheck);
+        addComponent(cachePoisoningCheck);
+        addComponent(reqSmugglingCheck);
+        addComponent(openRedirectCheck);
+        addComponent(ssrfCheck);
+        addComponent(graphqlCheck);
+        addComponent(webSocketCheck);
+
+        addComponent(new EmptySpace(new TerminalSize(1, 1)));
+        Label cfgLabel = new Label("── CONFIG & EXPOSURE ───");
+        cfgLabel.setForegroundColor(com.googlecode.lanterna.TextColor.ANSI.GREEN);
+        addComponent(cfgLabel);
+        addComponent(secretsCheck);
+        addComponent(frameworkConfigCheck);
+        addComponent(jsAnalyzerCheck);
+        addComponent(domSinksCheck);
+        addComponent(protoPollutionCheck);
+        addComponent(swaggerDiscoveryCheck);
         addComponent(cspApiDiscoveryCheck);
+        addComponent(actuatorCheck);
+        addComponent(cloudMisconfigCheck);
+        addComponent(subTakeoverCheck);
+
+        addComponent(new EmptySpace(new TerminalSize(1, 1)));
+        Label destLabel = new Label("── DESTRUCTIVE ─────────");
+        destLabel.setForegroundColor(com.googlecode.lanterna.TextColor.ANSI.RED);
+        addComponent(destLabel);
+        addComponent(raceConditionCheck);
+        addComponent(deserializationCheck);
+        addComponent(fileUploadCheck);
 
         addComponent(new EmptySpace(new TerminalSize(1, 1)));
         Label postLabel = new Label("── POST-SCAN ───────────");
@@ -414,6 +444,32 @@ public class ModulesPanel extends Panel {
         allModuleChecks.forEach(c -> c.setChecked(recon.contains(c)));
     }
 
+    private void selectInject() {
+        Set<CheckBox> inject = Set.of(crawlerCheck, sqliCheck, nosqliCheck, xssCheck, sstiCheck, lfiCheck,
+                cmdInjectionCheck, xxeCheck, crlfCheck, deserializationCheck, protoPollutionCheck);
+        allModuleChecks.forEach(c -> c.setChecked(inject.contains(c)));
+    }
+
+    private void selectApi() {
+        Set<CheckBox> api = Set.of(crawlerCheck, graphqlCheck, corsCheck, jwtCheck, oauthCheck, idorCheck,
+                massAssignCheck, ssrfCheck, secretsCheck, swaggerDiscoveryCheck, authFlowCheck, idorCrossTenantCheck);
+        allModuleChecks.forEach(c -> c.setChecked(api.contains(c)));
+    }
+
+    private void selectInfra() {
+        Set<CheckBox> infra = Set.of(crawlerCheck, tlsCheck, headersCheck, hstsCheck, pqcCheck, actuatorCheck,
+                hostHeaderCheck, cloudMisconfigCheck, frameworkConfigCheck, cspApiDiscoveryCheck, subTakeoverCheck,
+                infraCheck);
+        allModuleChecks.forEach(c -> c.setChecked(infra.contains(c)));
+    }
+
+    private void selectOwasp() {
+        Set<CheckBox> owasp = Set.of(crawlerCheck, sqliCheck, xssCheck, ssrfCheck, xxeCheck, cmdInjectionCheck,
+                sstiCheck, corsCheck, jwtCheck, oauthCheck, idorCheck, csrfCheck, headersCheck, hstsCheck,
+                actuatorCheck, massAssignCheck, deserializationCheck);
+        allModuleChecks.forEach(c -> c.setChecked(owasp.contains(c)));
+    }
+
     private void onStart() {
         String target = TargetUtil.sanitizeTarget(targetBox.getText());
         if (target.isBlank() || target.equals("https://")) {
@@ -557,7 +613,7 @@ public class ModulesPanel extends Panel {
         }
 
         if (modules.isEmpty()) {
-            logPanel.log("[!] Nenhum módulo selecionado");
+            logPanel.log("[!] Nenhum modulo selecionado");
             return;
         }
 
