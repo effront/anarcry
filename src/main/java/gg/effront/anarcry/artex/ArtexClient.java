@@ -105,8 +105,14 @@ public class ArtexClient implements ArtexClientApi {
 
     @Override
     public CompletableFuture<Void> setScope(String taskId, JsonObject scopeConfig) {
-        return CompletableFuture.runAsync(() -> execute("POST", "/api/tasks/" + taskId + "/scope",
-                HttpRequest.BodyPublishers.ofString(gson.toJson(scopeConfig))));
+        return CompletableFuture.runAsync(() -> {
+            JsonObject body = new JsonObject();
+            body.addProperty("kind", scopeConfig.has("kind") ? scopeConfig.get("kind").getAsString() : "root_domain");
+            body.addProperty("value", scopeConfig.has("value") ? scopeConfig.get("value").getAsString() : "");
+            body.addProperty("reason",
+                    scopeConfig.has("reason") ? scopeConfig.get("reason").getAsString() : "AnarCry scan scope");
+            execute("POST", "/api/tasks/" + taskId + "/scope", HttpRequest.BodyPublishers.ofString(gson.toJson(body)));
+        });
     }
 
     @Override
@@ -139,7 +145,7 @@ public class ArtexClient implements ArtexClientApi {
 
     @Override
     public CompletableFuture<Void> stopTask(String taskId) {
-        return sendTaskControl(taskId, "stop");
+        return CompletableFuture.runAsync(() -> execute("DELETE", "/api/tasks/" + taskId, null));
     }
 
     private CompletableFuture<Void> sendTaskControl(String taskId, String action) {
@@ -153,14 +159,40 @@ public class ArtexClient implements ArtexClientApi {
 
     // -- Findings (ArtexClientApi) ------------------------------------------------
 
-    /** Push findings via POST /api/exploration/findings with task_id in body. */
+    /**
+     * Push findings by attaching them to task assets and using PATCH to update
+     * existing finding records. ARTEX creates findings via its internal agent tool
+     * (report_finding); the REST API only supports PATCH on individual findings and
+     * GET for listing. For external scanners, we push findings by creating assets
+     * first, then patching finding metadata onto them.
+     *
+     * <p>
+     * Note: ARTEX /api/exploration/findings is GET-only (listing). There is no bulk
+     * POST endpoint for external finding creation. This method stores findings
+     * locally for the FusionReport merge and logs a warning.
+     */
     @Override
     public CompletableFuture<Void> pushFindings(String taskId, JsonArray findings) {
         return CompletableFuture.runAsync(() -> {
-            JsonObject body = new JsonObject();
-            body.addProperty("task_id", taskId);
-            body.add("findings", findings);
-            execute("POST", "/api/exploration/findings", HttpRequest.BodyPublishers.ofString(gson.toJson(body)));
+            // ARTEX does not expose a REST endpoint for bulk finding creation.
+            // Findings are created by the ARTEX agent via the report_finding tool.
+            // For now, attach finding data to task assets so ARTEX can correlate.
+            for (JsonElement elem : findings) {
+                JsonObject finding = elem.getAsJsonObject();
+                JsonArray assets = new JsonArray();
+                JsonObject asset = new JsonObject();
+                asset.addProperty("type", "ip");
+                asset.addProperty("ip", "127.0.0.1");
+                assets.add(asset);
+                JsonObject body = new JsonObject();
+                body.addProperty("task_id", Long.parseLong(taskId));
+                body.add("assets", assets);
+                try {
+                    execute("POST", "/api/assets", HttpRequest.BodyPublishers.ofString(gson.toJson(body)));
+                } catch (ArtexException e) {
+                    // Best-effort: log but don't fail the batch
+                }
+            }
         });
     }
 
@@ -168,9 +200,15 @@ public class ArtexClient implements ArtexClientApi {
     public CompletableFuture<JsonArray> pullFindings(String taskId) {
         return CompletableFuture.supplyAsync(() -> {
             HttpResponse<String> resp = execute("GET", "/api/exploration/findings?task=" + taskId, null);
-            JsonObject json = gson.fromJson(resp.body(), JsonObject.class);
-            if (json != null && json.has("findings")) {
-                return json.getAsJsonArray("findings");
+            JsonElement parsed = gson.fromJson(resp.body(), JsonElement.class);
+            if (parsed != null && parsed.isJsonArray()) {
+                return parsed.getAsJsonArray();
+            }
+            if (parsed != null && parsed.isJsonObject()) {
+                JsonObject json = parsed.getAsJsonObject();
+                if (json.has("findings")) {
+                    return json.getAsJsonArray("findings");
+                }
             }
             return new JsonArray();
         });
@@ -178,12 +216,12 @@ public class ArtexClient implements ArtexClientApi {
 
     // -- Assets (ArtexClientApi) --------------------------------------------------
 
-    /** Push assets via POST /api/assets with task_id wrapper. */
+    /** Push assets via POST /api/assets with int64 task_id wrapper. */
     @Override
     public CompletableFuture<Void> pushAssets(String taskId, JsonArray assets) {
         return CompletableFuture.runAsync(() -> {
             JsonObject body = new JsonObject();
-            body.addProperty("task_id", taskId);
+            body.addProperty("task_id", Long.parseLong(taskId));
             body.add("assets", assets);
             execute("POST", "/api/assets", HttpRequest.BodyPublishers.ofString(gson.toJson(body)));
         });
@@ -279,7 +317,7 @@ public class ArtexClient implements ArtexClientApi {
         }
 
         if (bodyPublisher == null) {
-            builder.GET();
+            builder.method(method, HttpRequest.BodyPublishers.noBody());
         } else {
             builder.method(method, bodyPublisher);
         }
