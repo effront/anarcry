@@ -46,93 +46,68 @@ public class SarifBuilder {
      * Adds a SARIF run for AnarCry findings.
      */
     public void addAnarCryRun(List<Finding> findings, String targetUrl) {
-        Map<String, Object> run = new LinkedHashMap<>();
-
-        // Tool descriptor
-        Map<String, Object> driver = new LinkedHashMap<>();
-        driver.put("name", "AnarCry");
-        driver.put("version", Version.get());
-        driver.put("informationUri", "https://github.com/effront/anarcry");
-
-        // Rules -- one per unique CWE
         Map<String, Integer> ruleIndexMap = new LinkedHashMap<>();
         List<Map<String, Object>> rules = new ArrayList<>();
         for (Finding f : findings) {
-            String ruleId = safe(f.cweId());
-            if (!ruleIndexMap.containsKey(ruleId)) {
-                ruleIndexMap.put(ruleId, rules.size());
-                rules.add(buildRule(ruleId, f.cweTitle(), f.module()));
-            }
+            registerRule(ruleIndexMap, rules, safe(f.cweId()), f.cweTitle(), f.module());
         }
-        driver.put("rules", rules);
-        run.put("tool", Map.of("driver", driver));
 
-        // Results
         List<Map<String, Object>> results = new ArrayList<>();
         for (Finding f : findings) {
             results.add(buildResult(f, ruleIndexMap));
         }
-        run.put("results", results);
 
-        // Invocation
-        Map<String, Object> invocation = new LinkedHashMap<>();
-        invocation.put("executionSuccessful", true);
-        invocation.put("commandLine", "anarcry --target " + targetUrl);
-        run.put("invocations", List.of(invocation));
-
-        runs.add(run);
+        runs.add(buildRun(buildDriver("AnarCry", Version.get(), "https://github.com/effront/anarcry", rules), results,
+                "anarcry --target " + targetUrl));
     }
-
-    // -------------------------------------------------------------------------
-    // ARTEX run
-    // -------------------------------------------------------------------------
 
     /**
      * Adds a SARIF run for ARTEX findings from raw JSON objects.
-     *
-     * <p>
-     * Expected fields per JsonObject: title, severity, endpoint, evidence, impact,
-     * reproduction, recommendation, cweId, cweTitle, cvssScore, cvssVector, module.
-     * </p>
      */
     public void addArtexRun(List<JsonObject> artexFindings) {
-        Map<String, Object> run = new LinkedHashMap<>();
-
-        // Tool descriptor
-        Map<String, Object> driver = new LinkedHashMap<>();
-        driver.put("name", "ARTEX");
-        driver.put("version", "1.0.0");
-        driver.put("informationUri", "https://github.com/effront/artex");
-
-        // Rules -- one per unique CWE
         Map<String, Integer> ruleIndexMap = new LinkedHashMap<>();
         List<Map<String, Object>> rules = new ArrayList<>();
         for (JsonObject obj : artexFindings) {
-            String ruleId = jsonStr(obj, "cweId", "CWE-0");
-            if (!ruleIndexMap.containsKey(ruleId)) {
-                ruleIndexMap.put(ruleId, rules.size());
-                String cweTitle = jsonStr(obj, "cweTitle", ruleId);
-                String module = jsonStr(obj, "module", "ARTEX");
-                rules.add(buildRule(ruleId, cweTitle, module));
-            }
+            registerRule(ruleIndexMap, rules, jsonStr(obj, "cweId", "CWE-0"), jsonStr(obj, "cweTitle", "CWE-0"),
+                    jsonStr(obj, "module", "ARTEX"));
         }
-        driver.put("rules", rules);
-        run.put("tool", Map.of("driver", driver));
 
-        // Results
         List<Map<String, Object>> results = new ArrayList<>();
         for (JsonObject obj : artexFindings) {
             results.add(buildArtexResult(obj, ruleIndexMap));
         }
-        run.put("results", results);
 
-        // Invocation
+        runs.add(buildRun(buildDriver("ARTEX", "1.0.0", "https://github.com/effront/artex", rules), results, "artex"));
+    }
+
+    private static void registerRule(Map<String, Integer> ruleIndexMap, List<Map<String, Object>> rules, String ruleId,
+            String cweTitle, String module) {
+        if (!ruleIndexMap.containsKey(ruleId)) {
+            ruleIndexMap.put(ruleId, rules.size());
+            rules.add(buildRule(ruleId, cweTitle, module));
+        }
+    }
+
+    private static Map<String, Object> buildDriver(String name, String version, String infoUri,
+            List<Map<String, Object>> rules) {
+        Map<String, Object> driver = new LinkedHashMap<>();
+        driver.put("name", name);
+        driver.put("version", version);
+        driver.put("informationUri", infoUri);
+        driver.put("rules", rules);
+        return driver;
+    }
+
+    private static Map<String, Object> buildRun(Map<String, Object> driver, List<Map<String, Object>> results,
+            String commandLine) {
+        Map<String, Object> run = new LinkedHashMap<>();
+        run.put("tool", Map.of("driver", driver));
+        run.put("results", results);
         Map<String, Object> invocation = new LinkedHashMap<>();
         invocation.put("executionSuccessful", true);
-        invocation.put("commandLine", "artex");
+        invocation.put("commandLine", commandLine);
         run.put("invocations", List.of(invocation));
-
-        runs.add(run);
+        return run;
     }
 
     // -------------------------------------------------------------------------

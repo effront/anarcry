@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.Arrays;
 import java.util.stream.Collectors;
 
 /**
@@ -89,8 +90,16 @@ public class FusionReport {
         report.put("title", "AnarCry + ARTEX Fusion Report");
         report.put("target", targetUrl);
         report.put("date", timestamp);
+        report.put("summary", buildJsonSummary());
+        report.put("anarcryFindings", findingsToMaps(anarcryFindings));
+        report.put("artexFindings", findingsToMaps(artexFindings));
+        report.put("attackChains", detectAttackChains());
+        report.put("statistics", buildJsonStatistics());
 
-        // Summary
+        return GSON.toJson(report);
+    }
+
+    private Map<String, Object> buildJsonSummary() {
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("anarcryTotal", anarcryFindings.size());
         summary.put("artexTotal", artexFindings.size());
@@ -98,23 +107,15 @@ public class FusionReport {
         summary.put("anarcrySeverity", severityCounts(anarcryFindings));
         summary.put("artexSeverity", severityCounts(artexFindings));
         summary.put("combinedSeverity", severityCounts(mergedFindings()));
-        report.put("summary", summary);
+        return summary;
+    }
 
-        // Findings
-        report.put("anarcryFindings", findingsToMaps(anarcryFindings));
-        report.put("artexFindings", findingsToMaps(artexFindings));
-
-        // Attack chains
-        report.put("attackChains", detectAttackChains());
-
-        // Statistics
+    private Map<String, Object> buildJsonStatistics() {
         Map<String, Object> stats = new LinkedHashMap<>();
         stats.put("uniqueModules", countUniqueModules());
         stats.put("uniqueEndpoints", countUniqueEndpoints());
         stats.put("overlapModules", detectOverlapModules());
-        report.put("statistics", stats);
-
-        return GSON.toJson(report);
+        return stats;
     }
 
     // -------------------------------------------------------------------------
@@ -171,24 +172,23 @@ public class FusionReport {
             if (group.isEmpty()) {
                 continue;
             }
-
             sb.append("### ").append(s).append(" (").append(group.size()).append(")\n\n");
-
-            for (Finding f : group) {
-                sb.append("#### [").append(f.severity()).append("] ").append(f.title()).append("\n\n");
-                sb.append("**Module:** ").append(f.module()).append("  \n");
-                sb.append("**Endpoint:** `").append(f.endpoint()).append("`  \n");
-                sb.append("**CVSS:** ").append(String.format("%.1f", f.cvssScore())).append(" (")
-                        .append(safe(f.cvssVector())).append(")  \n");
-                sb.append("**CWE:** ").append(f.cweId()).append(" -- ").append(f.cweTitle()).append("\n\n");
-
-                sb.append("**Evidence:**\n```\n").append(safe(f.evidence())).append("\n```\n\n");
-                sb.append("**Impact:** ").append(safe(f.impact())).append("\n\n");
-                sb.append("**Reproduction:**\n```\n").append(safe(f.reproduction())).append("\n```\n\n");
-                sb.append("**Recommendation:** ").append(safe(f.recommendation())).append("\n\n");
-                sb.append("---\n\n");
-            }
+            group.forEach(f -> appendFindingMarkdown(sb, f));
         }
+    }
+
+    private static void appendFindingMarkdown(StringBuilder sb, Finding f) {
+        sb.append("#### [").append(f.severity()).append("] ").append(f.title()).append("\n\n");
+        sb.append("**Module:** ").append(f.module()).append("  \n");
+        sb.append("**Endpoint:** `").append(f.endpoint()).append("`  \n");
+        sb.append("**CVSS:** ").append(String.format("%.1f", f.cvssScore())).append(" (").append(safe(f.cvssVector()))
+                .append(")  \n");
+        sb.append("**CWE:** ").append(f.cweId()).append(" -- ").append(f.cweTitle()).append("\n\n");
+        sb.append("**Evidence:**\n```\n").append(safe(f.evidence())).append("\n```\n\n");
+        sb.append("**Impact:** ").append(safe(f.impact())).append("\n\n");
+        sb.append("**Reproduction:**\n```\n").append(safe(f.reproduction())).append("\n```\n\n");
+        sb.append("**Recommendation:** ").append(safe(f.recommendation())).append("\n\n");
+        sb.append("---\n\n");
     }
 
     // -------------------------------------------------------------------------
@@ -214,23 +214,14 @@ public class FusionReport {
 
     private record ChainRule(String[] required, String description) {
         boolean matches(Set<String> modules) {
-            for (String r : required) {
-                if (r.contains("|")) {
-                    boolean any = false;
-                    for (String alt : r.split("\\|")) {
-                        if (modules.contains(alt)) {
-                            any = true;
-                            break;
-                        }
-                    }
-                    if (!any) {
-                        return false;
-                    }
-                } else if (!modules.contains(r)) {
-                    return false;
-                }
+            return Arrays.stream(required).allMatch(r -> matchesRequirement(r, modules));
+        }
+
+        private static boolean matchesRequirement(String requirement, Set<String> modules) {
+            if (requirement.contains("|")) {
+                return Arrays.stream(requirement.split("\\|")).anyMatch(modules::contains);
             }
-            return true;
+            return modules.contains(requirement);
         }
     }
 

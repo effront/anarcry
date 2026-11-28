@@ -98,7 +98,6 @@ public class SseActivityListener {
         while (running.get()) {
             try {
                 connectAndConsume();
-                // If connectAndConsume returns normally (stream ended), reset backoff
                 backoffMs = INITIAL_BACKOFF_MS;
                 attempt = 0;
             } catch (InterruptedException ie) {
@@ -109,29 +108,43 @@ public class SseActivityListener {
                     break;
                 }
                 attempt++;
-                callback.onError(e);
-                callback.onReconnect(attempt);
-                log.accept("[!] SSE: connection lost (attempt " + attempt + "): " + e.getMessage());
-
-                try {
-                    Thread.sleep(backoffMs);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-
-                backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
-                log.accept("[~] SSE: reconnecting (backoff " + backoffMs + "ms)");
+                backoffMs = handleReconnect(e, attempt, backoffMs);
             }
         }
 
         running.set(false);
     }
 
+    private long handleReconnect(Exception e, int attempt, long backoffMs) {
+        callback.onError(e);
+        callback.onReconnect(attempt);
+        log.accept("[!] SSE: connection lost (attempt " + attempt + "): " + e.getMessage());
+
+        try {
+            Thread.sleep(backoffMs);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            running.set(false);
+        }
+
+        long nextBackoff = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
+        log.accept("[~] SSE: reconnecting (backoff " + nextBackoff + "ms)");
+        return nextBackoff;
+    }
+
     private void connectAndConsume() throws Exception {
         HttpClient hc = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NORMAL).version(HttpClient.Version.HTTP_2).build();
 
+        HttpResponse<Stream<String>> resp = openSseConnection(hc);
+
+        StringBuilder blockBuilder = new StringBuilder();
+        try (Stream<String> lines = resp.body()) {
+            lines.takeWhile(line -> running.get()).forEach(line -> processLine(line, blockBuilder));
+        }
+    }
+
+    private HttpResponse<Stream<String>> openSseConnection(HttpClient hc) throws Exception {
         String since = lastEventId.isEmpty() ? "" : lastEventId;
         String url = baseUrl + "/api/exploration/activity/stream?task=" + taskId + "&since=" + since;
         HttpRequest.Builder reqBuilder = HttpRequest.newBuilder().uri(URI.create(url))
@@ -142,46 +155,39 @@ public class SseActivityListener {
             reqBuilder.header("Last-Event-ID", lastEventId);
         }
 
-        HttpRequest req = reqBuilder.build();
         log.accept("[~] SSE: connecting to " + url);
+        HttpResponse<Stream<String>> resp = hc.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofLines());
 
-        HttpResponse<Stream<String>> resp = hc.send(req, HttpResponse.BodyHandlers.ofLines());
-
-        int status = resp.statusCode();
-        if (status != 200) {
-            throw new SseConnectionException("SSE endpoint returned HTTP " + status);
+        if (resp.statusCode() != 200) {
+            throw new SseConnectionException("SSE endpoint returned HTTP " + resp.statusCode());
         }
+        log.accept("[+] SSE: connected (HTTP " + resp.statusCode() + ")");
+        return resp;
+    }
 
-        log.accept("[+] SSE: connected (HTTP " + status + ")");
+    private void processLine(String line, StringBuilder blockBuilder) {
+        if (line.isEmpty()) {
+            String block = blockBuilder.toString();
+            blockBuilder.setLength(0);
+            if (!block.isBlank()) {
+                processBlock(block);
+            }
+        } else {
+            blockBuilder.append(line).append('\n');
+        }
+    }
 
-        // Reset backoff on successful connection
-        StringBuilder blockBuilder = new StringBuilder();
-
-        try (Stream<String> lines = resp.body()) {
-            lines.takeWhile(line -> running.get()).forEach(line -> {
-                if (line.isEmpty()) {
-                    // Blank line marks the end of an SSE event block
-                    String block = blockBuilder.toString();
-                    blockBuilder.setLength(0);
-
-                    if (!block.isBlank()) {
-                        long retryMs = SseEvent.parseRetry(block);
-                        if (retryMs > 0) {
-                            log.accept("[~] SSE: server requested retry interval " + retryMs + "ms");
-                        }
-
-                        SseEvent event = SseEvent.parse(block);
-                        if (event != null) {
-                            if (!event.id().isEmpty()) {
-                                lastEventId = event.id();
-                            }
-                            dispatchEvent(event);
-                        }
-                    }
-                } else {
-                    blockBuilder.append(line).append('\n');
-                }
-            });
+    private void processBlock(String block) {
+        long retryMs = SseEvent.parseRetry(block);
+        if (retryMs > 0) {
+            log.accept("[~] SSE: server requested retry interval " + retryMs + "ms");
+        }
+        SseEvent event = SseEvent.parse(block);
+        if (event != null) {
+            if (!event.id().isEmpty()) {
+                lastEventId = event.id();
+            }
+            dispatchEvent(event);
         }
     }
 

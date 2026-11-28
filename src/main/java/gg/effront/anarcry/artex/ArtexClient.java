@@ -127,34 +127,25 @@ public class ArtexClient implements ArtexClientApi {
         });
     }
 
-    /** Pause a running task via POST /api/tasks/{id}/control. */
     @Override
     public CompletableFuture<Void> pauseTask(String taskId) {
-        return CompletableFuture.runAsync(() -> {
-            JsonObject body = new JsonObject();
-            body.addProperty("action", "pause");
-            execute("POST", "/api/tasks/" + taskId + "/control",
-                    HttpRequest.BodyPublishers.ofString(gson.toJson(body)));
-        });
+        return sendTaskControl(taskId, "pause");
     }
 
-    /** Resume a paused task via POST /api/tasks/{id}/control. */
     @Override
     public CompletableFuture<Void> resumeTask(String taskId) {
-        return CompletableFuture.runAsync(() -> {
-            JsonObject body = new JsonObject();
-            body.addProperty("action", "resume");
-            execute("POST", "/api/tasks/" + taskId + "/control",
-                    HttpRequest.BodyPublishers.ofString(gson.toJson(body)));
-        });
+        return sendTaskControl(taskId, "resume");
     }
 
-    /** Stop a task via POST /api/tasks/{id}/control. */
     @Override
     public CompletableFuture<Void> stopTask(String taskId) {
+        return sendTaskControl(taskId, "stop");
+    }
+
+    private CompletableFuture<Void> sendTaskControl(String taskId, String action) {
         return CompletableFuture.runAsync(() -> {
             JsonObject body = new JsonObject();
-            body.addProperty("action", "stop");
+            body.addProperty("action", action);
             execute("POST", "/api/tasks/" + taskId + "/control",
                     HttpRequest.BodyPublishers.ofString(gson.toJson(body)));
         });

@@ -116,14 +116,7 @@ public class TaskOrchestrator {
         runner.run(ctx);
 
         // 6. Start ARTEX task (async -- don't block scan thread)
-        CompletableFuture.runAsync(() -> {
-            try {
-                client.startTask(taskId).get(10, TimeUnit.SECONDS);
-                log.accept("[+] ARTEX: remote task started -- " + taskId);
-            } catch (Exception e) {
-                log.accept("[!] ARTEX: failed to start remote task -- " + unwrapMessage(e));
-            }
-        }, asyncPool);
+        runRemoteAsync(() -> client.startTask(taskId), "started", taskId);
 
         return taskId;
     }
@@ -141,63 +134,44 @@ public class TaskOrchestrator {
             return;
         }
 
-        // Stop local scan
+        stopLocalScan(state, taskId);
+        flushBatch(taskId);
+        runRemoteAsync(() -> client.stopTask(taskId), "stopped", taskId);
+        state.stopped.set(true);
+    }
+
+    private void stopLocalScan(TaskState state, String taskId) {
         if (state.runner != null) {
             state.runner.shutdown();
             log.accept("[+] ARTEX: local scan stopped for task " + taskId);
         }
-
-        // Cancel flush scheduler
         if (state.flushHandle != null) {
             state.flushHandle.cancel(false);
         }
-
-        // Final flush before stopping
-        flushBatch(taskId);
-
-        // Stop ARTEX task (async)
-        CompletableFuture.runAsync(() -> {
-            try {
-                client.stopTask(taskId).get(10, TimeUnit.SECONDS);
-                log.accept("[+] ARTEX: remote task stopped -- " + taskId);
-            } catch (Exception e) {
-                log.accept("[!] ARTEX: failed to stop remote task -- " + unwrapMessage(e));
-            }
-        }, asyncPool);
-
-        state.stopped.set(true);
     }
 
     /**
      * Pauses only the ARTEX remote side. Local scan continues running.
-     *
-     * @param taskId
-     *            the ARTEX task ID
      */
     public void pauseArtex(String taskId) {
-        CompletableFuture.runAsync(() -> {
-            try {
-                client.pauseTask(taskId).get(10, TimeUnit.SECONDS);
-                log.accept("[+] ARTEX: remote task paused -- " + taskId);
-            } catch (Exception e) {
-                log.accept("[!] ARTEX: failed to pause remote task -- " + unwrapMessage(e));
-            }
-        }, asyncPool);
+        runRemoteAsync(() -> client.pauseTask(taskId), "paused", taskId);
     }
 
     /**
      * Resumes a paused ARTEX remote task. Local scan is unaffected.
-     *
-     * @param taskId
-     *            the ARTEX task ID
      */
     public void resumeArtex(String taskId) {
+        runRemoteAsync(() -> client.resumeTask(taskId), "resumed", taskId);
+    }
+
+    private void runRemoteAsync(java.util.function.Supplier<CompletableFuture<Void>> action, String verb,
+            String taskId) {
         CompletableFuture.runAsync(() -> {
             try {
-                client.resumeTask(taskId).get(10, TimeUnit.SECONDS);
-                log.accept("[+] ARTEX: remote task resumed -- " + taskId);
+                action.get().get(10, TimeUnit.SECONDS);
+                log.accept("[+] ARTEX: remote task " + verb + " -- " + taskId);
             } catch (Exception e) {
-                log.accept("[!] ARTEX: failed to resume remote task -- " + unwrapMessage(e));
+                log.accept("[!] ARTEX: failed to " + verb + " remote task -- " + unwrapMessage(e));
             }
         }, asyncPool);
     }
@@ -244,29 +218,27 @@ public class TaskOrchestrator {
         int localCount = state.localFindingCount.get();
         int artexCount = state.artexFindingCount.get();
         Duration elapsed = Duration.between(state.startTime, Instant.now());
+        RemoteStatus remote = fetchRemoteStatus(taskId, artexCount, state.stopped.get());
 
-        // Fetch remote status (best-effort, don't block forever)
-        String status = "running";
-        int assetCount = 0;
+        return new ScanSummary(localCount, remote.findingCount, remote.assetCount, remote.status, elapsed);
+    }
+
+    private RemoteStatus fetchRemoteStatus(String taskId, int fallbackFindingCount, boolean isStopped) {
         try {
             JsonObject remoteStatus = client.getTaskStatus(taskId).get(5, TimeUnit.SECONDS);
-            if (remoteStatus.has("status")) {
-                status = remoteStatus.get("status").getAsString();
-            }
-            if (remoteStatus.has("assetCount")) {
-                assetCount = remoteStatus.get("assetCount").getAsInt();
-            }
-            if (remoteStatus.has("findingCount")) {
-                artexCount = Math.max(artexCount, remoteStatus.get("findingCount").getAsInt());
-            }
+            String status = remoteStatus.has("status") ? remoteStatus.get("status").getAsString() : "running";
+            int assetCount = remoteStatus.has("assetCount") ? remoteStatus.get("assetCount").getAsInt() : 0;
+            int findingCount = remoteStatus.has("findingCount")
+                    ? Math.max(fallbackFindingCount, remoteStatus.get("findingCount").getAsInt())
+                    : fallbackFindingCount;
+            return new RemoteStatus(status, assetCount, findingCount);
         } catch (Exception e) {
             log.accept("[~] ARTEX: could not fetch remote status -- " + unwrapMessage(e));
-            if (state.stopped.get()) {
-                status = "stopped";
-            }
+            return new RemoteStatus(isStopped ? "stopped" : "running", 0, fallbackFindingCount);
         }
+    }
 
-        return new ScanSummary(localCount, artexCount, assetCount, status, elapsed);
+    private record RemoteStatus(String status, int assetCount, int findingCount) {
     }
 
     /**

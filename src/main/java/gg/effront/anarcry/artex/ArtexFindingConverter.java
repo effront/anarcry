@@ -123,7 +123,13 @@ public final class ArtexFindingConverter {
         String reproduction = str(obj, "reproduction", "");
         String recommendation = str(obj, "recommendation", "");
 
-        // CWE/CVSS: prefer ARTEX-provided values, fall back to CweRegistry
+        ResolvedCwe cwe = resolveCwe(obj, module);
+
+        return Finding.of(module, endpoint, title, severity, evidence, impact, reproduction, recommendation, cwe.cweId,
+                cwe.cweTitle, cwe.cvssVector, cwe.cvssScore);
+    }
+
+    private static ResolvedCwe resolveCwe(JsonObject obj, String module) {
         String cweId = str(obj, "cwe_id", "");
         String cweTitle = str(obj, "cwe_title", "");
         String cvssVector = str(obj, "cvss_vector", "");
@@ -141,9 +147,10 @@ public final class ArtexFindingConverter {
         if (cvssScore < 0) {
             cvssScore = CvssCalculator.calculate(cvssVector);
         }
+        return new ResolvedCwe(cweId, cweTitle, cvssVector, cvssScore);
+    }
 
-        return Finding.of(module, endpoint, title, severity, evidence, impact, reproduction, recommendation, cweId,
-                cweTitle, cvssVector, cvssScore);
+    private record ResolvedCwe(String cweId, String cweTitle, String cvssVector, double cvssScore) {
     }
 
     /**

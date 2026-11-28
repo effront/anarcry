@@ -119,7 +119,6 @@ public final class JsonRpcHandler {
 
         String toolName = params.get("name").getAsString();
 
-        // Handle query_kb before scanner tool validation
         if (registry.isKbTool(toolName)) {
             return handleQueryKb(id, params);
         }
@@ -128,54 +127,63 @@ public final class JsonRpcHandler {
             return errorResponse(id, INVALID_PARAMS, "Unknown tool: " + toolName);
         }
 
-        JsonObject arguments = params.has("arguments") ? params.getAsJsonObject("arguments") : new JsonObject();
-
+        JsonObject arguments = extractArguments(params);
         if (!arguments.has("url")) {
             return errorResponse(id, INVALID_PARAMS, "Missing required argument: url");
         }
 
-        String targetUrl = arguments.get("url").getAsString();
-        if (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://")) {
-            targetUrl = "https://" + targetUrl;
-        }
-
+        String targetUrl = normalizeUrl(arguments.get("url").getAsString());
         String authToken = arguments.has("auth_token") ? arguments.get("auth_token").getAsString() : "";
 
         log.accept("[~] MCP tools/call: " + toolName + " -> " + targetUrl);
+        return executeTool(id, toolName, targetUrl, authToken);
+    }
 
+    private String executeTool(JsonElement id, String toolName, String targetUrl, String authToken) {
         if (!sessionManager.acquire()) {
             return errorResponse(id, INTERNAL_ERROR, "Concurrency limit reached, try again later");
         }
-
         try {
             JsonArray content = executor.execute(toolName, targetUrl, authToken);
-
-            JsonObject result = new JsonObject();
-            result.add("content", content);
-            result.addProperty("isError", false);
-
             log.accept("[+] MCP tools/call completed: " + toolName);
-            return successResponse(id, result);
+            return successResponse(id, buildToolResult(content, false));
         } catch (Exception e) {
             log.accept("[!] MCP tools/call failed: " + toolName + " -- " + e.getMessage());
-
-            JsonObject result = new JsonObject();
-            JsonArray content = new JsonArray();
-            JsonObject errorText = new JsonObject();
-            errorText.addProperty("type", "text");
-            errorText.addProperty("text", "Scan error: " + e.getMessage());
-            content.add(errorText);
-            result.add("content", content);
-            result.addProperty("isError", true);
-
-            return successResponse(id, result);
+            return successResponse(id, buildToolResult(buildErrorContent("Scan error: " + e.getMessage()), true));
         } finally {
             sessionManager.release();
         }
     }
 
+    private static JsonObject buildToolResult(JsonArray content, boolean isError) {
+        JsonObject result = new JsonObject();
+        result.add("content", content);
+        result.addProperty("isError", isError);
+        return result;
+    }
+
+    private static JsonArray buildErrorContent(String message) {
+        JsonArray content = new JsonArray();
+        JsonObject errorText = new JsonObject();
+        errorText.addProperty("type", "text");
+        errorText.addProperty("text", message);
+        content.add(errorText);
+        return content;
+    }
+
+    private static JsonObject extractArguments(JsonObject params) {
+        return params.has("arguments") ? params.getAsJsonObject("arguments") : new JsonObject();
+    }
+
+    private static String normalizeUrl(String url) {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            return "https://" + url;
+        }
+        return url;
+    }
+
     private String handleQueryKb(JsonElement id, JsonObject params) {
-        JsonObject arguments = params.has("arguments") ? params.getAsJsonObject("arguments") : new JsonObject();
+        JsonObject arguments = extractArguments(params);
         if (!arguments.has("module_id")) {
             return errorResponse(id, INVALID_PARAMS, "Missing required argument: module_id");
         }
@@ -187,28 +195,19 @@ public final class JsonRpcHandler {
             entry = KnowledgeBase.getInstance().byId(moduleId);
         }
 
+        String text = entry.map(JsonRpcHandler::formatKbEntry).orElse("No knowledge base entry found for: " + moduleId);
+
         JsonArray content = new JsonArray();
         JsonObject textBlock = new JsonObject();
         textBlock.addProperty("type", "text");
-
-        if (entry.isPresent()) {
-            KnowledgeEntry kb = entry.get();
-            StringBuilder sb = new StringBuilder();
-            sb.append("# ").append(kb.title()).append("\n\n");
-            sb.append("**Module:** ").append(kb.module()).append("\n");
-            sb.append("**CWE:** ").append(kb.cweId()).append("\n");
-            sb.append("**CVSS:** ").append(kb.cvssVector()).append("\n\n");
-            sb.append(kb.description()).append("\n");
-            textBlock.addProperty("text", sb.toString());
-        } else {
-            textBlock.addProperty("text", "No knowledge base entry found for: " + moduleId);
-        }
-
+        textBlock.addProperty("text", text);
         content.add(textBlock);
-        JsonObject result = new JsonObject();
-        result.add("content", content);
-        result.addProperty("isError", false);
-        return successResponse(id, result);
+        return successResponse(id, buildToolResult(content, false));
+    }
+
+    private static String formatKbEntry(KnowledgeEntry kb) {
+        return "# " + kb.title() + "\n\n" + "**Module:** " + kb.module() + "\n" + "**CWE:** " + kb.cweId() + "\n"
+                + "**CVSS:** " + kb.cvssVector() + "\n\n" + kb.description() + "\n";
     }
 
     private static String successResponse(JsonElement id, JsonObject result) {
