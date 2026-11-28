@@ -33,6 +33,16 @@ public final class McpToolRegistry {
         register("scan_tls", "TLS", "Run TLS version, cipher suite and certificate analysis against a target endpoint");
         register("scan_idor", "IDOR", "Run insecure direct object reference detection against a target endpoint");
         register("scan_csrf", "CSRF", "Run cross-site request forgery detection against a target endpoint");
+        register("scan_smuggling", "Smuggling", "Run HTTP request smuggling detection against a target endpoint");
+        register("scan_crlf", "CRLF", "Run CRLF injection detection against a target endpoint");
+        register("scan_cachepoisoning", "CachePoison", "Run cache poisoning detection against a target endpoint");
+    }
+
+    private static final String QUERY_KB_TOOL = "query_kb";
+
+    /** Returns true if the tool name is the knowledge base query tool. */
+    public boolean isKbTool(String toolName) {
+        return QUERY_KB_TOOL.equals(toolName);
     }
 
     private void register(String toolName, String moduleId, String description) {
@@ -64,7 +74,31 @@ public final class McpToolRegistry {
         for (ToolDef def : tools.values()) {
             arr.add(def.toJson());
         }
+        arr.add(buildQueryKbToolJson());
         return arr;
+    }
+
+    private static JsonObject buildQueryKbToolJson() {
+        JsonObject tool = new JsonObject();
+        tool.addProperty("name", QUERY_KB_TOOL);
+        tool.addProperty("description", "Query the AnarCry vulnerability knowledge base by module ID");
+
+        JsonObject schema = new JsonObject();
+        schema.addProperty("type", "object");
+
+        JsonObject props = new JsonObject();
+        JsonObject moduleId = new JsonObject();
+        moduleId.addProperty("type", "string");
+        moduleId.addProperty("description", "Scanner module ID to look up (e.g. SQLi, XSS, Headers)");
+        props.add("module_id", moduleId);
+        schema.add("properties", props);
+
+        JsonArray required = new JsonArray();
+        required.add("module_id");
+        schema.add("required", required);
+
+        tool.add("inputSchema", schema);
+        return tool;
     }
 
     /** Immutable definition of a single MCP tool. */
@@ -87,7 +121,7 @@ public final class McpToolRegistry {
             JsonObject targetUrl = new JsonObject();
             targetUrl.addProperty("type", "string");
             targetUrl.addProperty("description", "Target URL to scan");
-            props.add("target_url", targetUrl);
+            props.add("url", targetUrl);
 
             JsonObject params = new JsonObject();
             params.addProperty("type", "array");
@@ -105,7 +139,7 @@ public final class McpToolRegistry {
             schema.add("properties", props);
 
             JsonArray required = new JsonArray();
-            required.add("target_url");
+            required.add("url");
             schema.add("required", required);
 
             return schema;

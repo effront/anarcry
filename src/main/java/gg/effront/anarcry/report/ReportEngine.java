@@ -782,6 +782,11 @@ public class ReportEngine {
         return builder.build();
     }
 
+    /** Alias for generateSarif -- returns SARIF JSON string for stdout output. */
+    public String generateSarifString(List<Finding> findings, String targetUrl) {
+        return generateSarif(findings, targetUrl);
+    }
+
     // -------------------------------------------------------------------------
     // Fusion report (AnarCry + ARTEX combined)
     // -------------------------------------------------------------------------

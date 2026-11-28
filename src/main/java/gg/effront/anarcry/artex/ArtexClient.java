@@ -1,6 +1,8 @@
 package gg.effront.anarcry.artex;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import java.net.URI;
@@ -8,7 +10,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -16,9 +20,10 @@ import java.util.concurrent.locks.ReentrantLock;
  *
  * <p>
  * Thread-safe -- a single instance can be shared across virtual threads. Uses
- * JWT bearer auth with automatic re-login on 401.
+ * JWT bearer auth with automatic re-login on 401. Implements
+ * {@link ArtexClientApi} with CompletableFuture-wrapped async methods.
  */
-public class ArtexClient {
+public class ArtexClient implements ArtexClientApi {
 
     private final ArtexConfig config;
     private final HttpClient httpClient;
@@ -75,87 +80,151 @@ public class ArtexClient {
         return token != null && !token.isBlank();
     }
 
-    // -- Tasks --------------------------------------------------------------------
+    // -- Tasks (ArtexClientApi) ---------------------------------------------------
 
-    /**
-     * Create a new task.
-     *
-     * @param name
-     *            task name
-     * @param scope
-     *            target scope description
-     * @return task id from ARTEX
-     */
-    public String createTask(String name, String scope) {
-        JsonObject body = new JsonObject();
-        body.addProperty("name", name);
-        body.addProperty("scope", scope);
+    @Override
+    public CompletableFuture<String> createTask(String name, String description, String goal) {
+        return CompletableFuture.supplyAsync(() -> {
+            JsonObject body = new JsonObject();
+            body.addProperty("description", description);
+            body.addProperty("goal", goal);
+            if (name != null && !name.isBlank()) {
+                body.addProperty("name", name);
+            }
 
-        HttpResponse<String> resp = execute("POST", "/api/tasks",
-                HttpRequest.BodyPublishers.ofString(gson.toJson(body)));
+            HttpResponse<String> resp = execute("POST", "/api/tasks",
+                    HttpRequest.BodyPublishers.ofString(gson.toJson(body)));
 
-        JsonObject json = gson.fromJson(resp.body(), JsonObject.class);
-        if (json != null && json.has("id")) {
-            return json.get("id").getAsString();
-        }
-        throw new ArtexException("createTask response missing 'id' field", resp.statusCode(), resp.body());
+            JsonObject json = gson.fromJson(resp.body(), JsonObject.class);
+            if (json != null && json.has("id")) {
+                return json.get("id").getAsString();
+            }
+            throw new ArtexException("createTask response missing 'id' field", resp.statusCode(), resp.body());
+        });
     }
 
-    /**
-     * Get task details.
-     *
-     * @param taskId
-     *            ARTEX task id
-     * @return raw JSON response as a JsonObject
-     */
-    public JsonObject getTask(String taskId) {
-        HttpResponse<String> resp = execute("GET", "/api/tasks/" + taskId, null);
-        return gson.fromJson(resp.body(), JsonObject.class);
+    @Override
+    public CompletableFuture<Void> setScope(String taskId, JsonObject scopeConfig) {
+        return CompletableFuture.runAsync(() -> execute("POST", "/api/tasks/" + taskId + "/scope",
+                HttpRequest.BodyPublishers.ofString(gson.toJson(scopeConfig))));
     }
 
-    /** Transition task to running state. */
-    public void startTask(String taskId) {
-        execute("POST", "/api/tasks/" + taskId + "/start", HttpRequest.BodyPublishers.noBody());
+    @Override
+    public CompletableFuture<JsonObject> getTaskStatus(String taskId) {
+        return CompletableFuture.supplyAsync(() -> {
+            HttpResponse<String> resp = execute("GET", "/api/tasks/" + taskId, null);
+            return gson.fromJson(resp.body(), JsonObject.class);
+        });
     }
 
-    /** Pause a running task. */
-    public void pauseTask(String taskId) {
-        execute("POST", "/api/tasks/" + taskId + "/pause", HttpRequest.BodyPublishers.noBody());
+    /** Transition task to running state via POST /api/active. */
+    @Override
+    public CompletableFuture<Void> startTask(String taskId) {
+        return CompletableFuture.runAsync(() -> {
+            JsonObject body = new JsonObject();
+            body.addProperty("id", taskId);
+            execute("POST", "/api/active", HttpRequest.BodyPublishers.ofString(gson.toJson(body)));
+        });
     }
 
-    /** Stop a task. */
-    public void stopTask(String taskId) {
-        execute("POST", "/api/tasks/" + taskId + "/stop", HttpRequest.BodyPublishers.noBody());
+    /** Pause a running task via POST /api/tasks/{id}/control. */
+    @Override
+    public CompletableFuture<Void> pauseTask(String taskId) {
+        return CompletableFuture.runAsync(() -> {
+            JsonObject body = new JsonObject();
+            body.addProperty("action", "pause");
+            execute("POST", "/api/tasks/" + taskId + "/control",
+                    HttpRequest.BodyPublishers.ofString(gson.toJson(body)));
+        });
     }
 
-    // -- Findings -----------------------------------------------------------------
-
-    /**
-     * Push findings to an ARTEX task.
-     *
-     * @param taskId
-     *            ARTEX task id
-     * @param findings
-     *            list of findings to push
-     */
-    public void pushFindings(String taskId, List<FindingDto> findings) {
-        String json = gson.toJson(findings);
-        execute("POST", "/api/tasks/" + taskId + "/findings", HttpRequest.BodyPublishers.ofString(json));
+    /** Resume a paused task via POST /api/tasks/{id}/control. */
+    @Override
+    public CompletableFuture<Void> resumeTask(String taskId) {
+        return CompletableFuture.runAsync(() -> {
+            JsonObject body = new JsonObject();
+            body.addProperty("action", "resume");
+            execute("POST", "/api/tasks/" + taskId + "/control",
+                    HttpRequest.BodyPublishers.ofString(gson.toJson(body)));
+        });
     }
 
-    // -- Assets -------------------------------------------------------------------
+    /** Stop a task via POST /api/tasks/{id}/control. */
+    @Override
+    public CompletableFuture<Void> stopTask(String taskId) {
+        return CompletableFuture.runAsync(() -> {
+            JsonObject body = new JsonObject();
+            body.addProperty("action", "stop");
+            execute("POST", "/api/tasks/" + taskId + "/control",
+                    HttpRequest.BodyPublishers.ofString(gson.toJson(body)));
+        });
+    }
 
-    /**
-     * Push assets to an ARTEX task (upsert -- deduped by type+value server-side).
-     *
-     * @param taskId
-     *            ARTEX task id
-     * @param assets
-     *            list of assets to upsert
-     */
-    public void pushAssets(String taskId, List<AssetDto> assets) {
-        String json = gson.toJson(assets);
-        execute("POST", "/api/tasks/" + taskId + "/assets", HttpRequest.BodyPublishers.ofString(json));
+    // -- Findings (ArtexClientApi) ------------------------------------------------
+
+    /** Push findings via POST /api/exploration/findings with task_id in body. */
+    @Override
+    public CompletableFuture<Void> pushFindings(String taskId, JsonArray findings) {
+        return CompletableFuture.runAsync(() -> {
+            JsonObject body = new JsonObject();
+            body.addProperty("task_id", taskId);
+            body.add("findings", findings);
+            execute("POST", "/api/exploration/findings", HttpRequest.BodyPublishers.ofString(gson.toJson(body)));
+        });
+    }
+
+    @Override
+    public CompletableFuture<JsonArray> pullFindings(String taskId) {
+        return CompletableFuture.supplyAsync(() -> {
+            HttpResponse<String> resp = execute("GET", "/api/exploration/findings?task=" + taskId, null);
+            JsonObject json = gson.fromJson(resp.body(), JsonObject.class);
+            if (json != null && json.has("findings")) {
+                return json.getAsJsonArray("findings");
+            }
+            return new JsonArray();
+        });
+    }
+
+    // -- Assets (ArtexClientApi) --------------------------------------------------
+
+    /** Push assets via POST /api/assets with task_id wrapper. */
+    @Override
+    public CompletableFuture<Void> pushAssets(String taskId, JsonArray assets) {
+        return CompletableFuture.runAsync(() -> {
+            JsonObject body = new JsonObject();
+            body.addProperty("task_id", taskId);
+            body.add("assets", assets);
+            execute("POST", "/api/assets", HttpRequest.BodyPublishers.ofString(gson.toJson(body)));
+        });
+    }
+
+    // -- Health (ArtexClientApi) --------------------------------------------------
+
+    @Override
+    public CompletableFuture<Boolean> ping() {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                HttpResponse<String> resp = execute("GET", "/api/health", null);
+                return resp.statusCode() == 200;
+            } catch (ArtexException e) {
+                return false;
+            }
+        });
+    }
+
+    @Override
+    public CompletableFuture<List<String>> supportedVulnClasses() {
+        return CompletableFuture.supplyAsync(() -> {
+            HttpResponse<String> resp = execute("GET", "/api/exploration/vulnclasses", null);
+            JsonArray arr = gson.fromJson(resp.body(), JsonArray.class);
+            List<String> classes = new ArrayList<>();
+            if (arr != null) {
+                for (JsonElement elem : arr) {
+                    classes.add(elem.getAsString());
+                }
+            }
+            return classes;
+        });
     }
 
     // -- Internal HTTP layer ------------------------------------------------------

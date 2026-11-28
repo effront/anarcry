@@ -213,140 +213,7 @@ public class ScanRunner {
                     + ctx.enabledModules().size() + " | Concurrency: " + ctx.config().probeConcurrency()
                     + " | Exploitation: " + ctx.config().exploitationEnabled());
         }
-        List<Scanner> modules = new ArrayList<>();
-        if (ctx.has("TLS")) {
-            modules.add(new TlsModule());
-        }
-        if (ctx.has("Headers")) {
-            modules.add(new HeadersModule());
-        }
-        if (ctx.has("HSTS")) {
-            modules.add(new HSTSModule());
-        }
-        if (ctx.has("JWT")) {
-            modules.add(new JwtModule());
-        }
-        if (ctx.has("PQC")) {
-            modules.add(new PqcModule());
-        }
-        if (ctx.has("CORS")) {
-            modules.add(new CorsModule());
-        }
-        if (ctx.has("OAuth")) {
-            modules.add(new OAuthModule());
-        }
-        if (ctx.has("OpenRedirect")) {
-            modules.add(new OpenRedirectModule());
-        }
-        if (ctx.has("SSRF")) {
-            modules.add(new SsrfModule());
-        }
-        if (ctx.has("GraphQL")) {
-            modules.add(new GraphQLModule());
-        }
-        if (ctx.has("CRLF")) {
-            modules.add(new CrlfModule());
-        }
-        if (ctx.has("XXE")) {
-            modules.add(new XxeModule());
-        }
-        if (ctx.has("SSTI")) {
-            modules.add(new SstiModule());
-        }
-        if (ctx.has("IDOR")) {
-            modules.add(new IdorModule());
-        }
-        if (ctx.has("HostHeader")) {
-            modules.add(new HostHeaderModule());
-        }
-        if (ctx.has("Actuator")) {
-            modules.add(new SpringActuatorModule());
-        }
-        if (ctx.has("MassAssign")) {
-            modules.add(new MassAssignmentModule());
-        }
-        if (ctx.has("CachePoisoning")) {
-            modules.add(new CachePoisoningModule());
-        }
-        if (ctx.has("ReqSmuggling")) {
-            modules.add(new RequestSmugglingModule());
-        }
-        if (ctx.has("SQLi")) {
-            modules.add(new SqlInjectionModule());
-        }
-        if (ctx.has("XSS")) {
-            modules.add(new XssModule());
-        }
-        if (ctx.has("LFI")) {
-            modules.add(new LfiModule());
-        }
-        if (ctx.has("CmdInjection")) {
-            modules.add(new CommandInjectionModule());
-        }
-        if (ctx.has("CSRF")) {
-            modules.add(new CsrfModule());
-        }
-        if (ctx.has("Crawler")) {
-            modules.add(new CrawlerModule());
-        }
-        if (ctx.has("RaceCondition")) {
-            modules.add(new RaceConditionModule());
-        }
-        if (ctx.has("Infra")) {
-            modules.add(new InfraModule());
-        }
-        if (ctx.has("Secrets")) {
-            modules.add(new SecretsModule());
-        }
-        if (ctx.has("NoSQLi")) {
-            modules.add(new NoSqlInjectionModule());
-        }
-        if (ctx.has("Deserialization")) {
-            modules.add(new DeserializationModule());
-        }
-        if (ctx.has("FileUpload")) {
-            modules.add(new FileUploadModule());
-        }
-        if (ctx.has("SubTakeover")) {
-            modules.add(new SubdomainTakeoverModule());
-        }
-        if (ctx.has("WebSocket")) {
-            modules.add(new WebSocketModule());
-        }
-        if (ctx.has("ProtoPollution")) {
-            modules.add(new PrototypePollutionModule());
-        }
-        if (ctx.has("CloudMisconfig")) {
-            modules.add(new CloudMisconfigModule());
-        }
-        if (ctx.has("FrameworkConfig")) {
-            modules.add(new FrameworkConfigModule());
-        }
-        if (ctx.has("JsAnalyzer")) {
-            modules.add(new JsAnalyzerModule());
-        }
-        if (ctx.has("DomSinks")) {
-            modules.add(new DomSinkModule());
-        }
-        if (ctx.has("BackendLiveness")) {
-            modules.add(new BackendLivenessModule());
-        }
-        if (ctx.has("Clickjacking")) {
-            modules.add(new ClickjackingModule());
-        }
-        if (ctx.has("SwaggerDiscovery")) {
-            modules.add(new SwaggerDiscoveryModule());
-        }
-        if (ctx.has("IdorCrossTenant")) {
-            modules.add(new IdorCrossTenantModule());
-        }
-        if (ctx.has("AuthFlow")) {
-            modules.add(new AuthFlowModule());
-        }
-        if (ctx.has("CspApiDiscovery")) {
-            modules.add(new CspApiDiscoveryModule());
-        }
-        modules.addAll(customModules);
+        List<Scanner> modules = registerModules(ctx);
 
         List<Scanner> enrichers = new ArrayList<>();
         List<Scanner> scanners = new ArrayList<>();
@@ -372,21 +239,9 @@ public class ScanRunner {
             try {
                 List<Finding> findings = enricher.scan(ctx, safeLog);
                 for (Finding f : findings) {
-                    notifyFindingListeners(f);
                     eventCb.accept(new ScanEvent(ScanEvent.Type.FINDING_DISCOVERED, enricher.id(), moduleIndex,
                             moduleCount, findings.size()));
-                    String dedupKey = f.module() + "|" + f.endpoint() + "|" + f.title();
-                    if (seenFindings.add(dedupKey)) {
-                        if (ctx.config().isSuppressed(f.module(), f.title(), ctx.host())) {
-                            safeLog.accept("[~] suppressed: " + f.module() + " -- " + f.title());
-                        } else {
-                            findingCb.accept(f);
-                            accumulatedFindings.add(f);
-                            total[0]++;
-                        }
-                    } else {
-                        safeLog.accept("[~] dedup: ignorado finding duplicado -- " + f.module() + " " + f.title());
-                    }
+                    processFinding(f, ctx, safeLog, total);
                 }
                 recordModuleResult(enricher.id(), findings);
                 safeLog.accept("[+] " + enricher.id() + ": " + findings.size() + " finding(s), "
@@ -399,307 +254,9 @@ public class ScanRunner {
         }
 
         // Phase 1.5: WAF detection + bypass
-        if (!ctx.wafState().isWafDetected()) {
-            safeLog.accept("[*] Phase 1.5: WAF detection probe em " + ctx.targetUrl());
-            try {
-                java.net.http.HttpClient probeHc = HttpClientFactory.http2();
+        runWafDetectionProbe(ctx, safeLog);
 
-                // Baseline: clean GET (no payload) to detect WAF/CDN via signatures
-                java.net.http.HttpRequest cleanReq = java.net.http.HttpRequest.newBuilder()
-                        .uri(java.net.URI.create(ctx.targetUrl())).timeout(java.time.Duration.ofSeconds(6)).GET()
-                        .build();
-                java.net.http.HttpResponse<String> cleanResp = probeHc.send(cleanReq,
-                        java.net.http.HttpResponse.BodyHandlers.ofString());
-                String cleanBody = cleanResp.body() != null ? cleanResp.body() : "";
-
-                if (ctx.config().debugMode()) {
-                    String srvHdr = cleanResp.headers().firstValue("Server").orElse("-");
-                    String cfRay = cleanResp.headers().firstValue("cf-ray").orElse("-");
-                    String xVercel = cleanResp.headers().firstValue("x-vercel-mitigated").orElse("-");
-                    safeLog.accept("[DBG] Phase 1.5 baseline: HTTP " + cleanResp.statusCode() + " Server=" + srvHdr
-                            + " CF-Ray=" + cfRay + " X-Vercel-Mitigated=" + xVercel + " body=" + cleanBody.length()
-                            + "B");
-                    if (cleanResp.statusCode() == 403 || cleanResp.statusCode() == 503) {
-                        String snippet = cleanBody.length() > 300 ? cleanBody.substring(0, 300) + "..." : cleanBody;
-                        snippet = snippet.replace("\n", " ").replace("\r", "");
-                        safeLog.accept("[DBG] Phase 1.5 baseline body: " + snippet);
-                    }
-                }
-
-                // Multi-vendor signature detection on baseline (CDN presence only -- not WAF
-                // enforcement)
-                var providers = WafEvasion.detectProviders(cleanResp.statusCode(), cleanResp.headers().map(), cleanBody,
-                        ctx.targetUrl());
-                String baselineProvider = "";
-                if (!providers.isEmpty()) {
-                    baselineProvider = providers.get(0).name();
-                    safeLog.accept("[~] Phase 1.5: " + providers.size() + " provider(s) detectado(s) via signatures: "
-                            + providers.stream().map(p -> p.name() + "(" + p.confidence() + ")")
-                                    .reduce((a, b) -> a + ", " + b).orElse(""));
-                }
-
-                // Probe: inject XSS canary to trigger WAF rules
-                String canary = java.net.URLEncoder.encode("<script>alert(1)</script>",
-                        java.nio.charset.StandardCharsets.UTF_8);
-                String probeUrl = ctx.targetUrl() + "?wafprobe=" + canary;
-                java.net.http.HttpRequest probeReq = java.net.http.HttpRequest.newBuilder()
-                        .uri(java.net.URI.create(probeUrl)).timeout(java.time.Duration.ofSeconds(6)).GET().build();
-                java.net.http.HttpResponse<String> probeResp = probeHc.send(probeReq,
-                        java.net.http.HttpResponse.BodyHandlers.ofString());
-                String serverHdr = probeResp.headers().firstValue("Server").orElse("");
-                String probeBody = probeResp.body() != null ? probeResp.body() : "";
-
-                if (ctx.config().debugMode()) {
-                    String cfRayP = probeResp.headers().firstValue("cf-ray").orElse("-");
-                    String xvmP = probeResp.headers().firstValue("x-vercel-mitigated").orElse("-");
-                    safeLog.accept("[DBG] Phase 1.5 XSS probe: HTTP " + probeResp.statusCode() + " Server=" + serverHdr
-                            + " CF-Ray=" + cfRayP + " X-Vercel-Mitigated=" + xvmP + " body=" + probeBody.length()
-                            + "B");
-                }
-
-                // Classify challenge type (CF-specific: managed/jsd/interactive/turnstile)
-                String cfType = WafEvasion.parseCfChallengeType(probeBody, probeResp.headers().map(), probeUrl);
-
-                if (ctx.config().debugMode()) {
-                    safeLog.accept("[DBG] Phase 1.5 classification: cfType=\"" + cfType + "\" vercel-body="
-                            + probeBody.contains("Vercel Security Checkpoint"));
-                }
-
-                // Vercel Security Checkpoint -- must be checked BEFORE CF branch
-                String vercelMitigated = probeResp.headers().firstValue("x-vercel-mitigated").orElse("");
-                boolean isVercel = "challenge".equalsIgnoreCase(vercelMitigated)
-                        || ((probeResp.statusCode() == 403 || probeResp.statusCode() == 503)
-                                && probeBody.contains("Vercel Security Checkpoint"));
-
-                if (isVercel) {
-                    ctx.wafState().markWafDetected("Vercel");
-                    ctx.wafState().markBlockType(WafState.WafBlockType.VERCEL_CHALLENGE);
-                    ctx.wafState().markJsChallenge("Vercel Security Checkpoint");
-                    safeLog.accept("[!] Phase 1.5: Vercel Security Checkpoint detectado (HTTP " + probeResp.statusCode()
-                            + ")");
-
-                    boolean dbg = ctx.config().debugMode();
-                    String targetHost = java.net.URI.create(ctx.targetUrl()).getHost();
-                    String cached = CookieCache.load(targetHost);
-                    if (cached != null) {
-                        safeLog.accept("[+] Phase 1.5: cookies de clearance encontrados no cache para " + targetHost);
-                        ctx.wafState().setChallengeCookies(cached);
-                    } else {
-                        safeLog.accept("[*] Phase 1.5: tentando ChallengeSolver (headless Chromium + stealth)...");
-                        ChallengeSolver.Result csResult = ChallengeSolver.solve(ctx.targetUrl(), safeLog, dbg);
-
-                        if (csResult != null && csResult.cookies() != null && !csResult.cookies().isBlank()) {
-                            ctx.wafState().setChallengeCookies(csResult.cookies());
-                            CookieCache.save(targetHost, csResult.cookies());
-                            safeLog.accept(
-                                    "[+] Phase 1.5: Vercel challenge resolvido -- cookies extraidos e salvos no cache");
-                        } else {
-                            safeLog.accept("[-] Phase 1.5: ChallengeSolver falhou ou Playwright indisponivel");
-                            safeLog.accept(
-                                    "[*] Fallback: abra o alvo no browser, resolva o challenge, e extraia cookies:");
-                            safeLog.accept("[*]   1. No console do browser: document.cookie");
-                            safeLog.accept("[*]   2. Cole o valor no campo 'Session Cookie' do AnarCry");
-                            safeLog.accept("[*]   3. Mude Auth Type para Cookie e reinicie o scan");
-
-                            if (!ctx.config().sessionCookie().isBlank()) {
-                                safeLog.accept("[+] Session Cookie detectado -- tentando usar como clearance");
-                                ctx.wafState().setChallengeCookies(ctx.config().sessionCookie());
-                            }
-                        }
-                    }
-
-                    if (ctx.wafState().hasChallengeCookies()) {
-                        BrowserTransport browserTx = BrowserTransport.create(ctx.targetUrl(), safeLog, dbg);
-                        if (browserTx != null) {
-                            ctx.wafState().setBrowserTransport(browserTx);
-                            safeLog.accept("[+] Phase 1.5: BrowserTransport ativado como transport complementar");
-                        }
-                    }
-                } else if (!cfType.isEmpty()) {
-                    if (!ctx.wafState().isWafDetected()) {
-                        ctx.wafState().markWafDetected(baselineProvider.isEmpty() ? "cloudflare" : baselineProvider);
-                    }
-                    if ("managed".equals(cfType) || "interactive".equals(cfType) || "non-interactive".equals(cfType)
-                            || "embedded".equals(cfType)) {
-                        ctx.wafState().markBlockType(WafState.WafBlockType.MANAGED_CHALLENGE);
-                        ctx.wafState().markJsChallenge(cfType);
-                        safeLog.accept("[!] Phase 1.5: CF Managed Challenge (" + cfType + ") -- HTTP "
-                                + probeResp.statusCode() + " -- evasion strategies nao aplicaveis");
-                    } else if ("turnstile".equals(cfType)) {
-                        ctx.wafState().markBlockType(WafState.WafBlockType.TURNSTILE);
-                        safeLog.accept("[!] Phase 1.5: CF Turnstile detectado -- HTTP " + probeResp.statusCode()
-                                + " -- bypass automatizado fora do escopo");
-                    } else if ("jsd".equals(cfType)) {
-                        ctx.wafState().markBlockType(WafState.WafBlockType.JS_CHALLENGE);
-                        ctx.wafState().markJsChallenge(cfType);
-                        safeLog.accept("[!] Phase 1.5: CF JS Challenge (jsd) -- HTTP " + probeResp.statusCode()
-                                + " -- tentando BrowserTransport");
-                    }
-                } else if (WafEvasion.isJsChallenge(probeResp.statusCode(), probeResp.headers().map(), probeBody)) {
-                    String challengeType = WafEvasion.detectChallengeType(probeResp.statusCode(),
-                            probeResp.headers().map(), probeBody);
-                    if (!ctx.wafState().isWafDetected()) {
-                        String product = !baselineProvider.isEmpty()
-                                ? baselineProvider
-                                : WafEvasion.detectWafProduct(serverHdr);
-                        ctx.wafState().markWafDetected(product.isEmpty() ? serverHdr : product);
-                    }
-                    ctx.wafState().markBlockType(WafState.WafBlockType.JS_CHALLENGE);
-                    ctx.wafState().markJsChallenge(challengeType);
-                    safeLog.accept("[!] Phase 1.5: JS challenge detectado -- " + challengeType + " (HTTP "
-                            + probeResp.statusCode() + ")");
-                } else if (WafEvasion.isWafBlocked(probeResp.statusCode(), serverHdr, probeBody)) {
-                    if (!ctx.wafState().isWafDetected()) {
-                        String product = !baselineProvider.isEmpty()
-                                ? baselineProvider
-                                : WafEvasion.detectWafProduct(serverHdr);
-                        ctx.wafState().markWafDetected(product.isEmpty() ? serverHdr : product);
-                    }
-                    ctx.wafState().markBlockType(WafState.WafBlockType.RULE_BLOCK);
-                    safeLog.accept("[!] Phase 1.5: WAF rule block -- " + ctx.wafState().wafProduct() + " (HTTP "
-                            + probeResp.statusCode() + ")");
-                } else if (!ctx.wafState().isWafDetected()) {
-                    safeLog.accept("[+] Phase 1.5: nenhum WAF detectado");
-                }
-            } catch (Exception e) {
-                safeLog.accept("[~] Phase 1.5: WAF detection falhou: " + e.getMessage());
-            }
-        }
-
-        if (ctx.wafState().isWafDetected()) {
-            WafState.WafBlockType bt = ctx.wafState().blockType();
-            if (ctx.config().debugMode()) {
-                safeLog.accept("[DBG] Phase 1.5 WAF state: product=" + ctx.wafState().wafProduct() + " blockType=" + bt
-                        + " jsChallenge=" + ctx.wafState().isJsChallenge() + " challengeType="
-                        + ctx.wafState().challengeType() + " stealth=" + ctx.wafState().isStealthActive()
-                        + " hasCookies=" + ctx.wafState().hasChallengeCookies() + " threshold="
-                        + ctx.wafState().effectiveThreshold());
-            }
-            if (ctx.wafState().isVercelChallenge()) {
-                // Vercel challenge was already handled in the detection block above
-                if (ctx.wafState().hasChallengeCookies()) {
-                    safeLog.accept("[*] Phase 1.5: Vercel challenge resolvido -- pulando evasion probing");
-                } else {
-                    safeLog.accept(
-                            "[*] Phase 1.5: Vercel challenge nao resolvido -- scan pode produzir falsos positivos");
-                    safeLog.accept("[*] Alternativa: abra o alvo no Chrome, copie os cookies e cole em Session Cookie");
-                }
-            } else if (ctx.wafState().isManaged()) {
-                // Managed challenge or Turnstile -- evasion/stealth won't help
-                safeLog.accept("[*] Phase 1.5: " + bt + " detectado -- pulando evasion strategy probing");
-                safeLog.accept("[*] Alternativa: abra o alvo no Chrome, copie os cookies e cole em Session Cookie");
-            } else if (bt == WafState.WafBlockType.JS_CHALLENGE || ctx.wafState().isJsChallenge()) {
-                // JS challenge -- try cached cookies first, then ChallengeSolver
-                boolean dbg2 = ctx.config().debugMode();
-                String jsHost2 = java.net.URI.create(ctx.targetUrl()).getHost();
-                String cached2 = CookieCache.load(jsHost2);
-                ChallengeSolver.Result csResult = null;
-                if (cached2 != null) {
-                    safeLog.accept("[+] Phase 1.5: cookies de clearance encontrados no cache para " + jsHost2);
-                    ctx.wafState().setChallengeCookies(cached2);
-                } else {
-                    safeLog.accept("[*] Phase 1.5: tentando ChallengeSolver (headless Chromium + stealth)...");
-                    csResult = ChallengeSolver.solve(ctx.targetUrl(), safeLog, dbg2);
-                }
-
-                boolean challengeSolved = cached2 != null
-                        || (csResult != null && csResult.cookies() != null && !csResult.cookies().isBlank());
-                if (cached2 == null && challengeSolved) {
-                    ctx.wafState().setChallengeCookies(csResult.cookies());
-                    CookieCache.save(jsHost2, csResult.cookies());
-                    safeLog.accept("[+] Phase 1.5: challenge resolvido -- cookies extraidos e salvos no cache");
-                } else if (!challengeSolved && csResult != null && csResult.challengeType() != null
-                        && csResult.challengeType().contains("Vercel")) {
-                    // ChallengeSolver identified Vercel checkpoint -- reclassify and try
-                    // interactive
-                    ctx.wafState().markWafDetected("Vercel");
-                    ctx.wafState().markBlockType(WafState.WafBlockType.VERCEL_CHALLENGE);
-                    ctx.wafState().markJsChallenge("Vercel Security Checkpoint");
-                    safeLog.accept("[!] Phase 1.5: reclassificado para Vercel Security Checkpoint");
-                    safeLog.accept("[*] Fallback: abra o alvo no browser, resolva o challenge, e extraia cookies:");
-                    safeLog.accept("[*]   1. No console do browser: document.cookie");
-                    safeLog.accept("[*]   2. Cole o valor no campo 'Session Cookie' do AnarCry");
-                    safeLog.accept("[*]   3. Mude Auth Type para Cookie e reinicie o scan");
-                    if (!ctx.config().sessionCookie().isBlank()) {
-                        safeLog.accept("[+] Session Cookie detectado -- tentando usar como clearance");
-                        ctx.wafState().setChallengeCookies(ctx.config().sessionCookie());
-                    }
-                }
-
-                // BrowserTransport as complementary transport (with cookies already in context)
-                safeLog.accept("[*] Phase 1.5: ativando BrowserTransport (headless Chromium)...");
-                BrowserTransport browserTx = BrowserTransport.create(ctx.targetUrl(), safeLog, dbg2);
-                if (browserTx != null) {
-                    ctx.wafState().setBrowserTransport(browserTx);
-                    if (ctx.wafState().hasChallengeCookies()) {
-                        safeLog.accept("[+] Phase 1.5: JS challenge bypassado -- clearance cookies ativos");
-                    } else {
-                        safeLog.accept("[~] Phase 1.5: BrowserTransport ativo mas sem clearance -- scan pode ter FPs");
-                    }
-                    ctx.wafState().markBlockType(WafState.WafBlockType.RULE_BLOCK);
-                    // Probe payload bypass strategies
-                    safeLog.accept(
-                            "[*] Phase 1.5: probing payload bypass strategies para " + ctx.wafState().wafProduct());
-                    try {
-                        java.net.http.HttpClient probeHc2 = HttpClientFactory.http2();
-                        WafEvasion.Strategy effective = WafEvasion.probeStrategies(ctx, probeHc2, ctx.targetUrl(),
-                                "WafProbe", safeLog);
-                        if (effective != null) {
-                            ctx.wafState().markEffectiveStrategy(effective);
-                            safeLog.accept("[+] WAF bypass: usando " + effective + " para modulos de payload");
-                        } else {
-                            safeLog.accept("[-] WAF bypass: nenhuma estrategia de payload efetiva");
-                        }
-                    } catch (Exception e) {
-                        safeLog.accept("[!] WAF probe falhou: " + e.getMessage());
-                    }
-                } else if (!ctx.wafState().hasChallengeCookies()) {
-                    safeLog.accept("[-] Phase 1.5: BrowserTransport indisponivel e sem clearance cookies");
-                    safeLog.accept("[*] Alternativa: abra o alvo no Chrome, copie os cookies e cole em Session Cookie");
-                }
-            } else {
-                // WAF rule block -- try TLS fingerprint bypass
-                safeLog.accept("[*] Phase 1.5: TLS fingerprint bypass (Chrome JA3 + H2) em " + ctx.targetUrl());
-                try {
-                    String canary2 = java.net.URLEncoder.encode("<script>alert(1)</script>",
-                            java.nio.charset.StandardCharsets.UTF_8);
-                    String stealthUrl = ctx.targetUrl() + "?wafprobe=" + canary2;
-                    java.net.http.HttpRequest stealthReq = java.net.http.HttpRequest.newBuilder()
-                            .uri(java.net.URI.create(stealthUrl)).timeout(java.time.Duration.ofSeconds(6)).GET()
-                            .build();
-                    java.net.http.HttpResponse<String> stealthResp = StealthHttpClient.send(stealthReq);
-                    String sHdr = stealthResp.headers().firstValue("Server").orElse("");
-                    String sBody = stealthResp.body() != null ? stealthResp.body() : "";
-                    if (!WafEvasion.isWafBlocked(stealthResp.statusCode(), sHdr, sBody)) {
-                        ctx.wafState().markStealthActive();
-                        safeLog.accept("[+] Phase 1.5: TLS bypass efetivo -- Chrome JA3+H2 passa WAF (HTTP "
-                                + stealthResp.statusCode() + ")");
-                    } else {
-                        safeLog.accept(
-                                "[-] Phase 1.5: TLS bypass insuficiente -- WAF bloqueia por regra, nao fingerprint"
-                                        + " (HTTP " + stealthResp.statusCode() + ")");
-                    }
-                } catch (Exception e) {
-                    safeLog.accept("[~] Phase 1.5: stealth probe falhou: " + e.getMessage());
-                }
-
-                // Payload-level bypass strategies (complementar ao TLS)
-                safeLog.accept("[*] Phase 1.5: probing payload bypass strategies para " + ctx.wafState().wafProduct());
-                try {
-                    java.net.http.HttpClient probeHc2 = HttpClientFactory.http2();
-                    WafEvasion.Strategy effective = WafEvasion.probeStrategies(ctx, probeHc2, ctx.targetUrl(),
-                            "WafProbe", safeLog);
-                    if (effective != null) {
-                        ctx.wafState().markEffectiveStrategy(effective);
-                        safeLog.accept("[+] WAF bypass: usando " + effective + " para modulos de payload");
-                    } else {
-                        safeLog.accept("[-] WAF bypass: nenhuma estrategia de payload efetiva");
-                    }
-                } catch (Exception e) {
-                    safeLog.accept("[!] WAF probe falhou: " + e.getMessage());
-                }
-            }
-        }
+        runWafBypassStrategies(ctx, safeLog);
 
         if (ctx.wafState().isWafDetected() && !ctx.wafState().hasChallengeCookies()) {
             int wafDelay = 300;
@@ -777,24 +334,9 @@ public class ScanRunner {
                         } else {
                             recordModuleResult(module.id(), findings);
                             for (Finding f : findings) {
-                                notifyFindingListeners(f);
                                 eventCb.accept(new ScanEvent(ScanEvent.Type.FINDING_DISCOVERED, module.id(),
                                         moduleIndex, moduleCount, findings.size()));
-                                String dedupKey = f.module() + "|" + f.endpoint() + "|" + f.title();
-                                if (seenFindings.add(dedupKey)) {
-                                    if (scanCtx.config().isSuppressed(f.module(), f.title(), scanCtx.host())) {
-                                        safeLog.accept("[~] suppressed: " + f.module() + " -- " + f.title());
-                                    } else {
-                                        findingCb.accept(f);
-                                        accumulatedFindings.add(f);
-                                        synchronized (total) {
-                                            total[0]++;
-                                        }
-                                    }
-                                } else {
-                                    safeLog.accept(
-                                            "[~] dedup: ignorado finding duplicado -- " + f.module() + " " + f.title());
-                                }
+                                processFinding(f, scanCtx, safeLog, total);
                             }
                             safeLog.accept("[+] " + module.id() + ": " + findings.size() + " finding(s)");
                         }
@@ -824,37 +366,28 @@ public class ScanRunner {
                 if (!hits.isEmpty()) {
                     safeLog.accept("[!!] OAST: " + hits.size() + " hit(s) correlacionado(s)");
                     for (OastCorrelator.CorrelatedHit hit : hits) {
-                        String dedupKey = hit.payload().moduleId() + "|" + hit.payload().targetEndpoint()
-                                + "|OOB Callback Confirmed (" + hit.payload().moduleId() + ")";
-                        if (seenFindings.add(dedupKey)) {
-                            Finding f = Finding.of(hit.payload().moduleId(), hit.payload().targetEndpoint(),
-                                    "OOB Callback Confirmed ("
-                                            + hit.payload().moduleId() + ") via " + hit.callback().protocol(),
-                                    Severity.HIGH,
-                                    "Payload ID: " + hit.payload().payloadId() + " | Parameter: "
-                                            + hit.payload().parameterName() + " | Full payload: "
-                                            + hit.payload().fullPayload() + " | Callback from: "
-                                            + hit.callback().sourceIp() + " via " + hit.callback().protocol()
-                                            + " | Request: " + hit.callback().requestData(),
-                                    "O servidor alvo fez uma requisicao out-of-band para o callback server "
-                                            + "do scanner, confirmando que o payload injetado no parametro '"
-                                            + hit.payload().parameterName() + "' foi processado pelo servidor. "
-                                            + "Isto confirma a vulnerabilidade de forma definitiva.",
-                                    "Injetar o payload '" + hit.payload().fullPayload() + "' no parametro '"
-                                            + hit.payload().parameterName() + "' do endpoint '"
-                                            + hit.payload().targetEndpoint() + "' e monitorar callbacks HTTP.",
-                                    "Validar e sanitizar todos os inputs que podem resultar em requisicoes "
-                                            + "server-side. Bloquear conexoes de saida do servidor para destinos "
-                                            + "nao-autorizados. Implementar allowlist de hosts/IPs permitidos.");
-                            notifyFindingListeners(f);
-                            eventCb.accept(new ScanEvent(ScanEvent.Type.FINDING_DISCOVERED, f.module(), 0, moduleCount,
-                                    hits.size()));
-                            if (!scanCtx.config().isSuppressed(f.module(), f.title(), scanCtx.host())) {
-                                findingCb.accept(f);
-                                accumulatedFindings.add(f);
-                                total[0]++;
-                            }
-                        }
+                        Finding f = Finding.of(hit.payload().moduleId(), hit.payload().targetEndpoint(),
+                                "OOB Callback Confirmed ("
+                                        + hit.payload().moduleId() + ") via " + hit.callback().protocol(),
+                                Severity.HIGH,
+                                "Payload ID: " + hit.payload().payloadId() + " | Parameter: "
+                                        + hit.payload().parameterName() + " | Full payload: "
+                                        + hit.payload().fullPayload() + " | Callback from: " + hit.callback().sourceIp()
+                                        + " via " + hit.callback().protocol() + " | Request: "
+                                        + hit.callback().requestData(),
+                                "O servidor alvo fez uma requisicao out-of-band para o callback server "
+                                        + "do scanner, confirmando que o payload injetado no parametro '"
+                                        + hit.payload().parameterName() + "' foi processado pelo servidor. "
+                                        + "Isto confirma a vulnerabilidade de forma definitiva.",
+                                "Injetar o payload '" + hit.payload().fullPayload() + "' no parametro '"
+                                        + hit.payload().parameterName() + "' do endpoint '"
+                                        + hit.payload().targetEndpoint() + "' e monitorar callbacks HTTP.",
+                                "Validar e sanitizar todos os inputs que podem resultar em requisicoes "
+                                        + "server-side. Bloquear conexoes de saida do servidor para destinos "
+                                        + "nao-autorizados. Implementar allowlist de hosts/IPs permitidos.");
+                        eventCb.accept(new ScanEvent(ScanEvent.Type.FINDING_DISCOVERED, f.module(), 0, moduleCount,
+                                hits.size()));
+                        processFinding(f, scanCtx, safeLog, total);
                     }
                 } else {
                     safeLog.accept("[+] OAST: nenhum callback correlacionado");
@@ -931,6 +464,497 @@ public class ScanRunner {
 
         eventCb.accept(new ScanEvent(ScanEvent.Type.SCAN_DONE, null, moduleCount, moduleCount));
         safeLog.accept("[*] Scan concluido -- " + total[0] + " finding(s) no total");
+    }
+
+    // -- WAF detection and bypass ---------------------------------------------
+
+    /** Phase 1.5a: probe target for WAF/CDN presence via baseline + XSS canary. */
+    private static void runWafDetectionProbe(ScanContext ctx, Consumer<String> safeLog) {
+        if (ctx.wafState().isWafDetected()) {
+            return;
+        }
+        safeLog.accept("[*] Phase 1.5: WAF detection probe em " + ctx.targetUrl());
+        try {
+            java.net.http.HttpClient probeHc = HttpClientFactory.http2();
+
+            java.net.http.HttpRequest cleanReq = java.net.http.HttpRequest.newBuilder()
+                    .uri(java.net.URI.create(ctx.targetUrl())).timeout(java.time.Duration.ofSeconds(6)).GET().build();
+            java.net.http.HttpResponse<String> cleanResp = probeHc.send(cleanReq,
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            String cleanBody = cleanResp.body() != null ? cleanResp.body() : "";
+
+            if (ctx.config().debugMode()) {
+                logWafBaseline(cleanResp, cleanBody, safeLog);
+            }
+
+            var providers = WafEvasion.detectProviders(cleanResp.statusCode(), cleanResp.headers().map(), cleanBody,
+                    ctx.targetUrl());
+            String baselineProvider = "";
+            if (!providers.isEmpty()) {
+                baselineProvider = providers.get(0).name();
+                safeLog.accept("[~] Phase 1.5: " + providers.size() + " provider(s) detectado(s) via signatures: "
+                        + providers.stream().map(p -> p.name() + "(" + p.confidence() + ")")
+                                .reduce((a, b) -> a + ", " + b).orElse(""));
+            }
+
+            String canary = java.net.URLEncoder.encode("<script>alert(1)</script>",
+                    java.nio.charset.StandardCharsets.UTF_8);
+            String probeUrl = ctx.targetUrl() + "?wafprobe=" + canary;
+            java.net.http.HttpRequest probeReq = java.net.http.HttpRequest.newBuilder()
+                    .uri(java.net.URI.create(probeUrl)).timeout(java.time.Duration.ofSeconds(6)).GET().build();
+            java.net.http.HttpResponse<String> probeResp = probeHc.send(probeReq,
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            String serverHdr = probeResp.headers().firstValue("Server").orElse("");
+            String probeBody = probeResp.body() != null ? probeResp.body() : "";
+
+            if (ctx.config().debugMode()) {
+                logWafProbe(probeResp, serverHdr, probeBody, safeLog);
+            }
+
+            String cfType = WafEvasion.parseCfChallengeType(probeBody, probeResp.headers().map(), probeUrl);
+
+            if (ctx.config().debugMode()) {
+                safeLog.accept("[DBG] Phase 1.5 classification: cfType=\"" + cfType + "\" vercel-body="
+                        + probeBody.contains("Vercel Security Checkpoint"));
+            }
+
+            classifyWafResponse(ctx, probeResp, probeBody, serverHdr, cfType, baselineProvider, safeLog);
+        } catch (Exception e) {
+            safeLog.accept("[~] Phase 1.5: WAF detection falhou: " + e.getMessage());
+        }
+    }
+
+    private static void logWafBaseline(java.net.http.HttpResponse<String> resp, String body, Consumer<String> log) {
+        String srvHdr = resp.headers().firstValue("Server").orElse("-");
+        String cfRay = resp.headers().firstValue("cf-ray").orElse("-");
+        String xVercel = resp.headers().firstValue("x-vercel-mitigated").orElse("-");
+        log.accept("[DBG] Phase 1.5 baseline: HTTP " + resp.statusCode() + " Server=" + srvHdr + " CF-Ray=" + cfRay
+                + " X-Vercel-Mitigated=" + xVercel + " body=" + body.length() + "B");
+        if (resp.statusCode() == 403 || resp.statusCode() == 503) {
+            String snippet = body.length() > 300 ? body.substring(0, 300) + "..." : body;
+            snippet = snippet.replace("\n", " ").replace("\r", "");
+            log.accept("[DBG] Phase 1.5 baseline body: " + snippet);
+        }
+    }
+
+    private static void logWafProbe(java.net.http.HttpResponse<String> resp, String serverHdr, String body,
+            Consumer<String> log) {
+        String cfRayP = resp.headers().firstValue("cf-ray").orElse("-");
+        String xvmP = resp.headers().firstValue("x-vercel-mitigated").orElse("-");
+        log.accept("[DBG] Phase 1.5 XSS probe: HTTP " + resp.statusCode() + " Server=" + serverHdr + " CF-Ray=" + cfRayP
+                + " X-Vercel-Mitigated=" + xvmP + " body=" + body.length() + "B");
+    }
+
+    private static void classifyWafResponse(ScanContext ctx, java.net.http.HttpResponse<String> probeResp,
+            String probeBody, String serverHdr, String cfType, String baselineProvider, Consumer<String> safeLog) {
+        String vercelMitigated = probeResp.headers().firstValue("x-vercel-mitigated").orElse("");
+        boolean isVercel = "challenge".equalsIgnoreCase(vercelMitigated)
+                || ((probeResp.statusCode() == 403 || probeResp.statusCode() == 503)
+                        && probeBody.contains("Vercel Security Checkpoint"));
+
+        if (isVercel) {
+            handleVercelDetection(ctx, probeResp.statusCode(), safeLog);
+        } else if (!cfType.isEmpty()) {
+            handleCfDetection(ctx, cfType, baselineProvider, probeResp.statusCode(), safeLog);
+        } else if (WafEvasion.isJsChallenge(probeResp.statusCode(), probeResp.headers().map(), probeBody)) {
+            String challengeType = WafEvasion.detectChallengeType(probeResp.statusCode(), probeResp.headers().map(),
+                    probeBody);
+            if (!ctx.wafState().isWafDetected()) {
+                String product = !baselineProvider.isEmpty()
+                        ? baselineProvider
+                        : WafEvasion.detectWafProduct(serverHdr);
+                ctx.wafState().markWafDetected(product.isEmpty() ? serverHdr : product);
+            }
+            ctx.wafState().markBlockType(WafState.WafBlockType.JS_CHALLENGE);
+            ctx.wafState().markJsChallenge(challengeType);
+            safeLog.accept("[!] Phase 1.5: JS challenge detectado -- " + challengeType + " (HTTP "
+                    + probeResp.statusCode() + ")");
+        } else if (WafEvasion.isWafBlocked(probeResp.statusCode(), serverHdr, probeBody)) {
+            if (!ctx.wafState().isWafDetected()) {
+                String product = !baselineProvider.isEmpty()
+                        ? baselineProvider
+                        : WafEvasion.detectWafProduct(serverHdr);
+                ctx.wafState().markWafDetected(product.isEmpty() ? serverHdr : product);
+            }
+            ctx.wafState().markBlockType(WafState.WafBlockType.RULE_BLOCK);
+            safeLog.accept("[!] Phase 1.5: WAF rule block -- " + ctx.wafState().wafProduct() + " (HTTP "
+                    + probeResp.statusCode() + ")");
+        } else if (!ctx.wafState().isWafDetected()) {
+            safeLog.accept("[+] Phase 1.5: nenhum WAF detectado");
+        }
+    }
+
+    private static void handleVercelDetection(ScanContext ctx, int statusCode, Consumer<String> safeLog) {
+        ctx.wafState().markWafDetected("Vercel");
+        ctx.wafState().markBlockType(WafState.WafBlockType.VERCEL_CHALLENGE);
+        ctx.wafState().markJsChallenge("Vercel Security Checkpoint");
+        safeLog.accept("[!] Phase 1.5: Vercel Security Checkpoint detectado (HTTP " + statusCode + ")");
+
+        boolean dbg = ctx.config().debugMode();
+        String targetHost = java.net.URI.create(ctx.targetUrl()).getHost();
+        solveChallenge(ctx, targetHost, safeLog, dbg);
+
+        if (ctx.wafState().hasChallengeCookies()) {
+            BrowserTransport browserTx = BrowserTransport.create(ctx.targetUrl(), safeLog, dbg);
+            if (browserTx != null) {
+                ctx.wafState().setBrowserTransport(browserTx);
+                safeLog.accept("[+] Phase 1.5: BrowserTransport ativado como transport complementar");
+            }
+        }
+    }
+
+    private static void solveChallenge(ScanContext ctx, String targetHost, Consumer<String> safeLog, boolean dbg) {
+        String cached = CookieCache.load(targetHost);
+        if (cached != null) {
+            safeLog.accept("[+] Phase 1.5: cookies de clearance encontrados no cache para " + targetHost);
+            ctx.wafState().setChallengeCookies(cached);
+        } else {
+            safeLog.accept("[*] Phase 1.5: tentando ChallengeSolver (headless Chromium + stealth)...");
+            ChallengeSolver.Result csResult = ChallengeSolver.solve(ctx.targetUrl(), safeLog, dbg);
+
+            if (csResult != null && csResult.cookies() != null && !csResult.cookies().isBlank()) {
+                ctx.wafState().setChallengeCookies(csResult.cookies());
+                CookieCache.save(targetHost, csResult.cookies());
+                safeLog.accept("[+] Phase 1.5: Vercel challenge resolvido -- cookies extraidos e salvos no cache");
+            } else {
+                logManualChallengeInstructions(safeLog);
+                if (!ctx.config().sessionCookie().isBlank()) {
+                    safeLog.accept("[+] Session Cookie detectado -- tentando usar como clearance");
+                    ctx.wafState().setChallengeCookies(ctx.config().sessionCookie());
+                }
+            }
+        }
+    }
+
+    private static void handleCfDetection(ScanContext ctx, String cfType, String baselineProvider, int statusCode,
+            Consumer<String> safeLog) {
+        if (!ctx.wafState().isWafDetected()) {
+            ctx.wafState().markWafDetected(baselineProvider.isEmpty() ? "cloudflare" : baselineProvider);
+        }
+        if ("managed".equals(cfType) || "interactive".equals(cfType) || "non-interactive".equals(cfType)
+                || "embedded".equals(cfType)) {
+            ctx.wafState().markBlockType(WafState.WafBlockType.MANAGED_CHALLENGE);
+            ctx.wafState().markJsChallenge(cfType);
+            safeLog.accept("[!] Phase 1.5: CF Managed Challenge (" + cfType + ") -- HTTP " + statusCode
+                    + " -- evasion strategies nao aplicaveis");
+        } else if ("turnstile".equals(cfType)) {
+            ctx.wafState().markBlockType(WafState.WafBlockType.TURNSTILE);
+            safeLog.accept("[!] Phase 1.5: CF Turnstile detectado -- HTTP " + statusCode
+                    + " -- bypass automatizado fora do escopo");
+        } else if ("jsd".equals(cfType)) {
+            ctx.wafState().markBlockType(WafState.WafBlockType.JS_CHALLENGE);
+            ctx.wafState().markJsChallenge(cfType);
+            safeLog.accept(
+                    "[!] Phase 1.5: CF JS Challenge (jsd) -- HTTP " + statusCode + " -- tentando BrowserTransport");
+        }
+    }
+
+    private static void logManualChallengeInstructions(Consumer<String> safeLog) {
+        safeLog.accept("[-] Phase 1.5: ChallengeSolver falhou ou Playwright indisponivel");
+        safeLog.accept("[*] Fallback: abra o alvo no browser, resolva o challenge, e extraia cookies:");
+        safeLog.accept("[*]   1. No console do browser: document.cookie");
+        safeLog.accept("[*]   2. Cole o valor no campo 'Session Cookie' do AnarCry");
+        safeLog.accept("[*]   3. Mude Auth Type para Cookie e reinicie o scan");
+    }
+
+    /** Phase 1.5b: attempt WAF bypass strategies after detection. */
+    private static void runWafBypassStrategies(ScanContext ctx, Consumer<String> safeLog) {
+        if (!ctx.wafState().isWafDetected()) {
+            return;
+        }
+        WafState.WafBlockType bt = ctx.wafState().blockType();
+        if (ctx.config().debugMode()) {
+            safeLog.accept("[DBG] Phase 1.5 WAF state: product=" + ctx.wafState().wafProduct() + " blockType=" + bt
+                    + " jsChallenge=" + ctx.wafState().isJsChallenge() + " challengeType="
+                    + ctx.wafState().challengeType() + " stealth=" + ctx.wafState().isStealthActive() + " hasCookies="
+                    + ctx.wafState().hasChallengeCookies() + " threshold=" + ctx.wafState().effectiveThreshold());
+        }
+        if (ctx.wafState().isVercelChallenge()) {
+            if (ctx.wafState().hasChallengeCookies()) {
+                safeLog.accept("[*] Phase 1.5: Vercel challenge resolvido -- pulando evasion probing");
+            } else {
+                safeLog.accept("[*] Phase 1.5: Vercel challenge nao resolvido -- scan pode produzir falsos positivos");
+                safeLog.accept("[*] Alternativa: abra o alvo no Chrome, copie os cookies e cole em Session Cookie");
+            }
+        } else if (ctx.wafState().isManaged()) {
+            safeLog.accept("[*] Phase 1.5: " + bt + " detectado -- pulando evasion strategy probing");
+            safeLog.accept("[*] Alternativa: abra o alvo no Chrome, copie os cookies e cole em Session Cookie");
+        } else if (bt == WafState.WafBlockType.JS_CHALLENGE || ctx.wafState().isJsChallenge()) {
+            handleJsChallengeBypass(ctx, safeLog);
+        } else {
+            handleRuleBlockBypass(ctx, safeLog);
+        }
+    }
+
+    private static void handleJsChallengeBypass(ScanContext ctx, Consumer<String> safeLog) {
+        boolean dbg2 = ctx.config().debugMode();
+        String jsHost2 = java.net.URI.create(ctx.targetUrl()).getHost();
+        String cached2 = CookieCache.load(jsHost2);
+        ChallengeSolver.Result csResult = null;
+        if (cached2 != null) {
+            safeLog.accept("[+] Phase 1.5: cookies de clearance encontrados no cache para " + jsHost2);
+            ctx.wafState().setChallengeCookies(cached2);
+        } else {
+            safeLog.accept("[*] Phase 1.5: tentando ChallengeSolver (headless Chromium + stealth)...");
+            csResult = ChallengeSolver.solve(ctx.targetUrl(), safeLog, dbg2);
+        }
+
+        boolean challengeSolved = cached2 != null
+                || (csResult != null && csResult.cookies() != null && !csResult.cookies().isBlank());
+        if (cached2 == null && challengeSolved) {
+            ctx.wafState().setChallengeCookies(csResult.cookies());
+            CookieCache.save(jsHost2, csResult.cookies());
+            safeLog.accept("[+] Phase 1.5: challenge resolvido -- cookies extraidos e salvos no cache");
+        } else if (!challengeSolved && csResult != null && csResult.challengeType() != null
+                && csResult.challengeType().contains("Vercel")) {
+            ctx.wafState().markWafDetected("Vercel");
+            ctx.wafState().markBlockType(WafState.WafBlockType.VERCEL_CHALLENGE);
+            ctx.wafState().markJsChallenge("Vercel Security Checkpoint");
+            safeLog.accept("[!] Phase 1.5: reclassificado para Vercel Security Checkpoint");
+            logManualChallengeInstructions(safeLog);
+            if (!ctx.config().sessionCookie().isBlank()) {
+                safeLog.accept("[+] Session Cookie detectado -- tentando usar como clearance");
+                ctx.wafState().setChallengeCookies(ctx.config().sessionCookie());
+            }
+        }
+
+        safeLog.accept("[*] Phase 1.5: ativando BrowserTransport (headless Chromium)...");
+        BrowserTransport browserTx = BrowserTransport.create(ctx.targetUrl(), safeLog, dbg2);
+        if (browserTx != null) {
+            ctx.wafState().setBrowserTransport(browserTx);
+            if (ctx.wafState().hasChallengeCookies()) {
+                safeLog.accept("[+] Phase 1.5: JS challenge bypassado -- clearance cookies ativos");
+            } else {
+                safeLog.accept("[~] Phase 1.5: BrowserTransport ativo mas sem clearance -- scan pode ter FPs");
+            }
+            ctx.wafState().markBlockType(WafState.WafBlockType.RULE_BLOCK);
+            probePayloadBypass(ctx, safeLog);
+        } else if (!ctx.wafState().hasChallengeCookies()) {
+            safeLog.accept("[-] Phase 1.5: BrowserTransport indisponivel e sem clearance cookies");
+            safeLog.accept("[*] Alternativa: abra o alvo no Chrome, copie os cookies e cole em Session Cookie");
+        }
+    }
+
+    private static void handleRuleBlockBypass(ScanContext ctx, Consumer<String> safeLog) {
+        safeLog.accept("[*] Phase 1.5: TLS fingerprint bypass (Chrome JA3 + H2) em " + ctx.targetUrl());
+        try {
+            String canary2 = java.net.URLEncoder.encode("<script>alert(1)</script>",
+                    java.nio.charset.StandardCharsets.UTF_8);
+            String stealthUrl = ctx.targetUrl() + "?wafprobe=" + canary2;
+            java.net.http.HttpRequest stealthReq = java.net.http.HttpRequest.newBuilder()
+                    .uri(java.net.URI.create(stealthUrl)).timeout(java.time.Duration.ofSeconds(6)).GET().build();
+            java.net.http.HttpResponse<String> stealthResp = StealthHttpClient.send(stealthReq);
+            String sHdr = stealthResp.headers().firstValue("Server").orElse("");
+            String sBody = stealthResp.body() != null ? stealthResp.body() : "";
+            if (!WafEvasion.isWafBlocked(stealthResp.statusCode(), sHdr, sBody)) {
+                ctx.wafState().markStealthActive();
+                safeLog.accept("[+] Phase 1.5: TLS bypass efetivo -- Chrome JA3+H2 passa WAF (HTTP "
+                        + stealthResp.statusCode() + ")");
+            } else {
+                safeLog.accept("[-] Phase 1.5: TLS bypass insuficiente -- WAF bloqueia por regra, nao fingerprint"
+                        + " (HTTP " + stealthResp.statusCode() + ")");
+            }
+        } catch (Exception e) {
+            safeLog.accept("[~] Phase 1.5: stealth probe falhou: " + e.getMessage());
+        }
+
+        probePayloadBypass(ctx, safeLog);
+    }
+
+    /** Probe payload-level WAF bypass strategies (encoding, case mutation, etc). */
+    private static void probePayloadBypass(ScanContext ctx, Consumer<String> safeLog) {
+        safeLog.accept("[*] Phase 1.5: probing payload bypass strategies para " + ctx.wafState().wafProduct());
+        try {
+            java.net.http.HttpClient probeHc2 = HttpClientFactory.http2();
+            WafEvasion.Strategy effective = WafEvasion.probeStrategies(ctx, probeHc2, ctx.targetUrl(), "WafProbe",
+                    safeLog);
+            if (effective != null) {
+                ctx.wafState().markEffectiveStrategy(effective);
+                safeLog.accept("[+] WAF bypass: usando " + effective + " para modulos de payload");
+            } else {
+                safeLog.accept("[-] WAF bypass: nenhuma estrategia de payload efetiva");
+            }
+        } catch (Exception e) {
+            safeLog.accept("[!] WAF probe falhou: " + e.getMessage());
+        }
+    }
+
+    // -- Module registration ------------------------------------------------
+
+    private List<Scanner> registerModules(ScanContext ctx) {
+        List<Scanner> modules = new ArrayList<>();
+        registerCryptoModules(ctx, modules);
+        registerCoreWebModules(ctx, modules);
+        registerAdvancedWebModules(ctx, modules);
+        modules.addAll(customModules);
+        return modules;
+    }
+
+    private static void registerCryptoModules(ScanContext ctx, List<Scanner> out) {
+        if (ctx.has("TLS")) {
+            out.add(new TlsModule());
+        }
+        if (ctx.has("Headers")) {
+            out.add(new HeadersModule());
+        }
+        if (ctx.has("HSTS")) {
+            out.add(new HSTSModule());
+        }
+        if (ctx.has("JWT")) {
+            out.add(new JwtModule());
+        }
+        if (ctx.has("PQC")) {
+            out.add(new PqcModule());
+        }
+    }
+
+    private static void registerCoreWebModules(ScanContext ctx, List<Scanner> out) {
+        if (ctx.has("CORS")) {
+            out.add(new CorsModule());
+        }
+        if (ctx.has("OAuth")) {
+            out.add(new OAuthModule());
+        }
+        if (ctx.has("OpenRedirect")) {
+            out.add(new OpenRedirectModule());
+        }
+        if (ctx.has("SSRF")) {
+            out.add(new SsrfModule());
+        }
+        if (ctx.has("GraphQL")) {
+            out.add(new GraphQLModule());
+        }
+        if (ctx.has("CRLF")) {
+            out.add(new CrlfModule());
+        }
+        if (ctx.has("XXE")) {
+            out.add(new XxeModule());
+        }
+        if (ctx.has("SSTI")) {
+            out.add(new SstiModule());
+        }
+        if (ctx.has("IDOR")) {
+            out.add(new IdorModule());
+        }
+        if (ctx.has("HostHeader")) {
+            out.add(new HostHeaderModule());
+        }
+        if (ctx.has("Actuator")) {
+            out.add(new SpringActuatorModule());
+        }
+        if (ctx.has("MassAssign")) {
+            out.add(new MassAssignmentModule());
+        }
+        if (ctx.has("CachePoisoning")) {
+            out.add(new CachePoisoningModule());
+        }
+        if (ctx.has("ReqSmuggling")) {
+            out.add(new RequestSmugglingModule());
+        }
+        if (ctx.has("SQLi")) {
+            out.add(new SqlInjectionModule());
+        }
+        if (ctx.has("XSS")) {
+            out.add(new XssModule());
+        }
+        if (ctx.has("LFI")) {
+            out.add(new LfiModule());
+        }
+        if (ctx.has("CmdInjection")) {
+            out.add(new CommandInjectionModule());
+        }
+        if (ctx.has("CSRF")) {
+            out.add(new CsrfModule());
+        }
+        if (ctx.has("Crawler")) {
+            out.add(new CrawlerModule());
+        }
+    }
+
+    private static void registerAdvancedWebModules(ScanContext ctx, List<Scanner> out) {
+        if (ctx.has("RaceCondition")) {
+            out.add(new RaceConditionModule());
+        }
+        if (ctx.has("Infra")) {
+            out.add(new InfraModule());
+        }
+        if (ctx.has("Secrets")) {
+            out.add(new SecretsModule());
+        }
+        if (ctx.has("NoSQLi")) {
+            out.add(new NoSqlInjectionModule());
+        }
+        if (ctx.has("Deserialization")) {
+            out.add(new DeserializationModule());
+        }
+        if (ctx.has("FileUpload")) {
+            out.add(new FileUploadModule());
+        }
+        if (ctx.has("SubTakeover")) {
+            out.add(new SubdomainTakeoverModule());
+        }
+        if (ctx.has("WebSocket")) {
+            out.add(new WebSocketModule());
+        }
+        if (ctx.has("ProtoPollution")) {
+            out.add(new PrototypePollutionModule());
+        }
+        if (ctx.has("CloudMisconfig")) {
+            out.add(new CloudMisconfigModule());
+        }
+        if (ctx.has("FrameworkConfig")) {
+            out.add(new FrameworkConfigModule());
+        }
+        if (ctx.has("JsAnalyzer")) {
+            out.add(new JsAnalyzerModule());
+        }
+        if (ctx.has("DomSinks")) {
+            out.add(new DomSinkModule());
+        }
+        if (ctx.has("BackendLiveness")) {
+            out.add(new BackendLivenessModule());
+        }
+        if (ctx.has("Clickjacking")) {
+            out.add(new ClickjackingModule());
+        }
+        if (ctx.has("SwaggerDiscovery")) {
+            out.add(new SwaggerDiscoveryModule());
+        }
+        if (ctx.has("IdorCrossTenant")) {
+            out.add(new IdorCrossTenantModule());
+        }
+        if (ctx.has("AuthFlow")) {
+            out.add(new AuthFlowModule());
+        }
+        if (ctx.has("CspApiDiscovery")) {
+            out.add(new CspApiDiscoveryModule());
+        }
+    }
+
+    // -- Finding processing (dedup + suppression) -------------------------
+
+    /**
+     * Deduplicates and suppresses a finding, dispatching it to findingCb if
+     * accepted. Returns true if the finding was emitted.
+     */
+    private boolean processFinding(Finding f, ScanContext ctx, Consumer<String> log, int[] total) {
+        notifyFindingListeners(f);
+        String dedupKey = f.module() + "|" + f.endpoint() + "|" + f.title();
+        if (seenFindings.add(dedupKey)) {
+            if (ctx.config().isSuppressed(f.module(), f.title(), ctx.host())) {
+                log.accept("[~] suppressed: " + f.module() + " -- " + f.title());
+            } else {
+                findingCb.accept(f);
+                accumulatedFindings.add(f);
+                synchronized (total) {
+                    total[0]++;
+                }
+                return true;
+            }
+        } else {
+            log.accept("[~] dedup: ignorado finding duplicado -- " + f.module() + " " + f.title());
+        }
+        return false;
     }
 
     private void notifyFindingListeners(Finding finding) {

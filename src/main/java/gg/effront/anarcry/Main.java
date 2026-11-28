@@ -299,16 +299,13 @@ public class Main {
                 engine.exportBugcrowd(snapshot, target);
                 yield engine.toJson(snapshot);
             }
-            case "sarif" -> {
-                engine.exportSarif(snapshot, target);
-                yield engine.toJson(snapshot);
-            }
+            case "sarif" -> engine.generateSarifString(snapshot, target);
             default -> engine.toJson(snapshot);
         };
         System.out.println(output);
         System.out.flush();
 
-        System.exit(finished ? 0 : 1);
+        System.exit(finished ? 0 : 2);
     }
 
     private static Set<String> resolveModules(String modulesArg) {

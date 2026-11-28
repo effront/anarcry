@@ -158,7 +158,20 @@ public final class McpServer implements AutoCloseable {
 
             // Set session ID header on response
             exchange.getResponseHeaders().set("Mcp-Session-Id", sessionId);
-            sendResponse(exchange, 200, responseBody);
+
+            // null response means JSON-RPC notification -- no response body
+            if (responseBody == null) {
+                sendNoContent(exchange);
+            } else {
+                sendResponse(exchange, 200, responseBody);
+            }
+        }
+
+        private void sendNoContent(HttpExchange exchange) throws IOException {
+            exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
+            exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type, Mcp-Session-Id");
+            exchange.sendResponseHeaders(204, -1);
+            exchange.close();
         }
 
         private void sendResponse(HttpExchange exchange, int statusCode, String body) throws IOException {

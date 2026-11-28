@@ -28,6 +28,9 @@ import gg.effront.anarcry.scanner.web.ssrf.SsrfModule;
 import gg.effront.anarcry.scanner.web.ssti.SstiModule;
 import gg.effront.anarcry.scanner.web.xss.XssModule;
 import gg.effront.anarcry.scanner.web.xxe.XxeModule;
+import gg.effront.anarcry.scanner.web.cachepoisoning.CachePoisoningModule;
+import gg.effront.anarcry.scanner.web.crlf.CrlfModule;
+import gg.effront.anarcry.scanner.web.smuggling.RequestSmugglingModule;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -59,7 +62,8 @@ public final class McpToolExecutor {
             Map.entry("Headers", HeadersModule::new), Map.entry("CmdInjection", CommandInjectionModule::new),
             Map.entry("OpenRedirect", OpenRedirectModule::new), Map.entry("GraphQL", GraphQLModule::new),
             Map.entry("JWT", JwtModule::new), Map.entry("TLS", TlsModule::new), Map.entry("IDOR", IdorModule::new),
-            Map.entry("CSRF", CsrfModule::new));
+            Map.entry("CSRF", CsrfModule::new), Map.entry("Smuggling", RequestSmugglingModule::new),
+            Map.entry("CRLF", CrlfModule::new), Map.entry("CachePoison", CachePoisoningModule::new));
 
     private final McpToolRegistry registry;
     private final ExecutorService executor;

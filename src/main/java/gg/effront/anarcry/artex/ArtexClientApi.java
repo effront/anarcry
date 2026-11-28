@@ -19,18 +19,31 @@ public interface ArtexClientApi {
     // -- Task lifecycle ----------------------------------------------------------
 
     /**
-     * Creates a new ARTEX task for the given target.
+     * Creates a new ARTEX task.
      *
-     * @param targetUrl
-     *            the base URL being scanned
-     * @param taskName
-     *            human-readable label (e.g. "anarcry-<host>-<timestamp>")
+     * @param name
+     *            human-readable label (e.g. "anarcry-host-timestamp"), optional
+     * @param description
+     *            task description (e.g. target URL being scanned)
+     * @param goal
+     *            task goal (e.g. "Automated vulnerability assessment")
      * @return future resolving to the ARTEX task ID
      */
-    CompletableFuture<String> createTask(String targetUrl, String taskName);
+    CompletableFuture<String> createTask(String name, String description, String goal);
 
     /**
-     * Starts (or resumes) a previously created task.
+     * Configures scope for an existing task.
+     *
+     * @param taskId
+     *            the ARTEX task ID
+     * @param scopeConfig
+     *            JSON object with scope configuration
+     * @return future completing when the scope is accepted
+     */
+    CompletableFuture<Void> setScope(String taskId, JsonObject scopeConfig);
+
+    /**
+     * Starts a previously created task via the active-tasks endpoint.
      *
      * @param taskId
      *            the ARTEX task ID
@@ -39,13 +52,22 @@ public interface ArtexClientApi {
     CompletableFuture<Void> startTask(String taskId);
 
     /**
-     * Pauses a running task. The task can be resumed later via {@link #startTask}.
+     * Pauses a running task. The task can be resumed later via {@link #resumeTask}.
      *
      * @param taskId
      *            the ARTEX task ID
      * @return future completing when the command is acknowledged
      */
     CompletableFuture<Void> pauseTask(String taskId);
+
+    /**
+     * Resumes a previously paused task.
+     *
+     * @param taskId
+     *            the ARTEX task ID
+     * @return future completing when the command is acknowledged
+     */
+    CompletableFuture<Void> resumeTask(String taskId);
 
     /**
      * Stops a task permanently. No further work will be scheduled.

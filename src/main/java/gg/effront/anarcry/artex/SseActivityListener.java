@@ -14,8 +14,8 @@ import java.util.stream.Stream;
 
 /**
  * SSE client that listens to the ARTEX real-time activity stream for a given
- * task. Connects to GET /api/tasks/{taskId}/exploration/activity and dispatches
- * parsed events to an {@link ActivityCallback}.
+ * task. Connects to GET /api/exploration/activity/stream?task={id}&amp;since=
+ * and dispatches parsed events to an {@link ActivityCallback}.
  *
  * <p>
  * The listener runs in a virtual thread and auto-reconnects with exponential
@@ -132,7 +132,8 @@ public class SseActivityListener {
         HttpClient hc = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NORMAL).version(HttpClient.Version.HTTP_2).build();
 
-        String url = baseUrl + "/api/tasks/" + taskId + "/exploration/activity";
+        String since = lastEventId.isEmpty() ? "" : lastEventId;
+        String url = baseUrl + "/api/exploration/activity/stream?task=" + taskId + "&since=" + since;
         HttpRequest.Builder reqBuilder = HttpRequest.newBuilder().uri(URI.create(url))
                 .header("Accept", "text/event-stream").header("Authorization", "Bearer " + bearerToken)
                 .header("Cache-Control", "no-cache").GET();

@@ -84,7 +84,8 @@ public class TaskOrchestrator {
 
         String taskId;
         try {
-            taskId = client.createTask(ctx.targetUrl(), taskName).get(15, TimeUnit.SECONDS);
+            taskId = client.createTask(taskName, "AnarCry scan of " + ctx.targetUrl(),
+                    "Automated vulnerability assessment of " + ctx.host()).get(15, TimeUnit.SECONDS);
         } catch (Exception e) {
             log.accept("[!] ARTEX: failed to create task -- " + unwrapMessage(e));
             throw e;
@@ -193,7 +194,7 @@ public class TaskOrchestrator {
     public void resumeArtex(String taskId) {
         CompletableFuture.runAsync(() -> {
             try {
-                client.startTask(taskId).get(10, TimeUnit.SECONDS);
+                client.resumeTask(taskId).get(10, TimeUnit.SECONDS);
                 log.accept("[+] ARTEX: remote task resumed -- " + taskId);
             } catch (Exception e) {
                 log.accept("[!] ARTEX: failed to resume remote task -- " + unwrapMessage(e));

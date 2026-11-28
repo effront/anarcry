@@ -78,7 +78,7 @@ class McpServerTest {
 
     @Test
     @Order(2)
-    void toolsListReturns15Tools() throws Exception {
+    void toolsListReturns19Tools() throws Exception {
         JsonObject req = rpcRequest("tools/list", new JsonObject(), 2);
         JsonObject resp = sendRpc(req);
 
@@ -87,7 +87,7 @@ class McpServerTest {
 
         JsonObject result = resp.getAsJsonObject("result");
         JsonArray tools = result.getAsJsonArray("tools");
-        assertEquals(15, tools.size());
+        assertEquals(19, tools.size());
 
         // Verify first tool has expected structure
         JsonObject first = tools.get(0).getAsJsonObject();
@@ -110,7 +110,7 @@ class McpServerTest {
         JsonArray tools = resp.getAsJsonObject("result").getAsJsonArray("tools");
         String[] expected = {"scan_sqli", "scan_xss", "scan_ssrf", "scan_ssti", "scan_lfi", "scan_xxe", "scan_cors",
                 "scan_headers", "scan_cmdinject", "scan_openredirect", "scan_graphql", "scan_jwt", "scan_tls",
-                "scan_idor", "scan_csrf"};
+                "scan_idor", "scan_csrf", "scan_smuggling", "scan_crlf", "scan_cachepoisoning", "query_kb"};
 
         for (String toolName : expected) {
             boolean found = false;
@@ -166,7 +166,7 @@ class McpServerTest {
 
     @Test
     @Order(7)
-    void toolsCallMissingTargetUrlReturnsError() throws Exception {
+    void toolsCallMissingUrlReturnsError() throws Exception {
         JsonObject params = new JsonObject();
         params.addProperty("name", "scan_headers");
         params.add("arguments", new JsonObject());
@@ -229,7 +229,11 @@ class McpServerTest {
         assertEquals("IDOR", registry.moduleIdFor("scan_idor"));
         assertEquals("CSRF", registry.moduleIdFor("scan_csrf"));
         assertNotNull(registry.moduleIdFor("scan_cmdinject"));
+        assertEquals("Smuggling", registry.moduleIdFor("scan_smuggling"));
+        assertEquals("CRLF", registry.moduleIdFor("scan_crlf"));
+        assertEquals("CachePoison", registry.moduleIdFor("scan_cachepoisoning"));
         assertTrue(registry.has("scan_lfi"));
+        assertTrue(registry.isKbTool("query_kb"));
         assertFalse(registry.has("scan_nonexistent"));
     }
 

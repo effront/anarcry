@@ -5,6 +5,10 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import gg.effront.anarcry.model.KnowledgeBase;
+import gg.effront.anarcry.model.KnowledgeEntry;
+
+import java.util.Optional;
 import java.util.function.Consumer;
 
 /**
@@ -63,6 +67,14 @@ public final class JsonRpcHandler {
         JsonObject params = req.has("params") ? req.getAsJsonObject("params") : new JsonObject();
         JsonElement id = extractId(req);
 
+        // JSON-RPC notifications have no id -- accept and return null (no response)
+        if (id == null) {
+            if ("notifications/initialized".equals(method)) {
+                log.accept("[~] MCP notifications/initialized received");
+            }
+            return null;
+        }
+
         return switch (method) {
             case "initialize" -> handleInitialize(id, sessionId);
             case "tools/list" -> handleToolsList(id);
@@ -106,17 +118,23 @@ public final class JsonRpcHandler {
         }
 
         String toolName = params.get("name").getAsString();
+
+        // Handle query_kb before scanner tool validation
+        if (registry.isKbTool(toolName)) {
+            return handleQueryKb(id, params);
+        }
+
         if (!registry.has(toolName)) {
             return errorResponse(id, INVALID_PARAMS, "Unknown tool: " + toolName);
         }
 
         JsonObject arguments = params.has("arguments") ? params.getAsJsonObject("arguments") : new JsonObject();
 
-        if (!arguments.has("target_url")) {
-            return errorResponse(id, INVALID_PARAMS, "Missing required argument: target_url");
+        if (!arguments.has("url")) {
+            return errorResponse(id, INVALID_PARAMS, "Missing required argument: url");
         }
 
-        String targetUrl = arguments.get("target_url").getAsString();
+        String targetUrl = arguments.get("url").getAsString();
         if (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://")) {
             targetUrl = "https://" + targetUrl;
         }
@@ -154,6 +172,43 @@ public final class JsonRpcHandler {
         } finally {
             sessionManager.release();
         }
+    }
+
+    private String handleQueryKb(JsonElement id, JsonObject params) {
+        JsonObject arguments = params.has("arguments") ? params.getAsJsonObject("arguments") : new JsonObject();
+        if (!arguments.has("module_id")) {
+            return errorResponse(id, INVALID_PARAMS, "Missing required argument: module_id");
+        }
+        String moduleId = arguments.get("module_id").getAsString();
+        log.accept("[~] MCP query_kb: " + moduleId);
+
+        Optional<KnowledgeEntry> entry = KnowledgeBase.getInstance().byModule(moduleId);
+        if (entry.isEmpty()) {
+            entry = KnowledgeBase.getInstance().byId(moduleId);
+        }
+
+        JsonArray content = new JsonArray();
+        JsonObject textBlock = new JsonObject();
+        textBlock.addProperty("type", "text");
+
+        if (entry.isPresent()) {
+            KnowledgeEntry kb = entry.get();
+            StringBuilder sb = new StringBuilder();
+            sb.append("# ").append(kb.title()).append("\n\n");
+            sb.append("**Module:** ").append(kb.module()).append("\n");
+            sb.append("**CWE:** ").append(kb.cweId()).append("\n");
+            sb.append("**CVSS:** ").append(kb.cvssVector()).append("\n\n");
+            sb.append(kb.description()).append("\n");
+            textBlock.addProperty("text", sb.toString());
+        } else {
+            textBlock.addProperty("text", "No knowledge base entry found for: " + moduleId);
+        }
+
+        content.add(textBlock);
+        JsonObject result = new JsonObject();
+        result.add("content", content);
+        result.addProperty("isError", false);
+        return successResponse(id, result);
     }
 
     private static String successResponse(JsonElement id, JsonObject result) {
