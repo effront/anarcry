@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import gg.effront.anarcry.model.Finding;
 import gg.effront.anarcry.scanner.ScanContext;
+import gg.effront.anarcry.scanner.ScanEvent;
 import gg.effront.anarcry.scanner.ScanRunner;
 import java.time.Duration;
 import java.time.Instant;
@@ -56,6 +57,27 @@ public class TaskOrchestrator {
     /** Virtual-thread executor for async ARTEX calls. */
     private final ExecutorService asyncPool;
 
+    // -- External callback hooks for GUI/TUI integration --------------------------
+
+    /**
+     * Optional external finding callback. When set, each local finding is also
+     * forwarded to this consumer (in addition to being batched for ARTEX push).
+     * Allows GUI/TUI to display findings in real time.
+     */
+    private volatile Consumer<Finding> externalFindingCb;
+
+    /**
+     * Optional external scan event callback. Forwarded to the internal ScanRunner
+     * so GUI/TUI can display module progress.
+     */
+    private volatile Consumer<ScanEvent> externalEventCb;
+
+    /** Optional callback invoked when the internal scan begins executing. */
+    private volatile Runnable externalOnScanStart;
+
+    /** Optional callback invoked when the internal scan finishes. */
+    private volatile Runnable externalOnScanFinish;
+
     public TaskOrchestrator(ArtexClientApi client, Consumer<String> log) {
         this.client = client;
         this.log = log;
@@ -65,6 +87,40 @@ public class TaskOrchestrator {
             return t;
         });
         this.asyncPool = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("artex-async-", 0).factory());
+    }
+
+    // -- External callback setters ------------------------------------------------
+
+    /**
+     * Sets an external finding callback that receives each local finding as it is
+     * discovered. Must be called before {@link #startScan}.
+     */
+    public void setExternalFindingCallback(Consumer<Finding> cb) {
+        this.externalFindingCb = cb;
+    }
+
+    /**
+     * Sets an external scan event callback for module progress tracking. Must be
+     * called before {@link #startScan}.
+     */
+    public void setExternalEventCallback(Consumer<ScanEvent> cb) {
+        this.externalEventCb = cb;
+    }
+
+    /**
+     * Sets an external callback invoked when the internal scan begins. Must be
+     * called before {@link #startScan}.
+     */
+    public void setExternalOnScanStart(Runnable r) {
+        this.externalOnScanStart = r;
+    }
+
+    /**
+     * Sets an external callback invoked when the internal scan finishes. Must be
+     * called before {@link #startScan}.
+     */
+    public void setExternalOnScanFinish(Runnable r) {
+        this.externalOnScanFinish = r;
     }
 
     /**
@@ -100,6 +156,14 @@ public class TaskOrchestrator {
         ScanRunner runner = new ScanRunner(log, finding -> onLocalFinding(taskId, finding));
         state.runner = runner;
 
+        // 3b. Wire external GUI/TUI callbacks on the internal ScanRunner
+        if (externalEventCb != null) {
+            runner.setOnScanEvent(externalEventCb);
+        }
+        if (externalOnScanStart != null) {
+            runner.setOnScanStart(externalOnScanStart);
+        }
+
         // 4. Schedule periodic batch flush
         state.flushHandle = scheduler.scheduleWithFixedDelay(() -> flushBatch(taskId), FLUSH_INTERVAL_MS,
                 FLUSH_INTERVAL_MS, TimeUnit.MILLISECONDS);
@@ -112,6 +176,9 @@ public class TaskOrchestrator {
             flushBatch(taskId);
             seedAssets(taskId, ctx);
             log.accept("[+] ARTEX: local scan finished for task " + taskId);
+            if (externalOnScanFinish != null) {
+                externalOnScanFinish.run();
+            }
         });
         runner.run(ctx);
 
@@ -261,6 +328,16 @@ public class TaskOrchestrator {
         }
         state.localFindingCount.incrementAndGet();
         state.pendingFindings.add(finding);
+
+        // Forward to external GUI/TUI callback if set
+        Consumer<Finding> extCb = externalFindingCb;
+        if (extCb != null) {
+            try {
+                extCb.accept(finding);
+            } catch (Exception ignored) {
+                // External callback errors must not break the ARTEX pipeline
+            }
+        }
 
         // Flush immediately if batch is full
         if (state.pendingFindings.size() >= BATCH_SIZE) {

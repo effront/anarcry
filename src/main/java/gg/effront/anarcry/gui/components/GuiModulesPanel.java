@@ -64,6 +64,8 @@ public class GuiModulesPanel extends JPanel {
     private final Component cred2Strut;
 
     private final JCheckBox exploitationCheck;
+    private final JCheckBox artexCheck;
+    private final JLabel artexStatusLabel;
     private final JButton startButton;
     private final JButton stopButton;
 
@@ -249,6 +251,9 @@ public class GuiModulesPanel extends JPanel {
         exploitationCheck.setBorder(BorderFactory.createEmptyBorder(1, 12, 1, 0));
         checksPanel.add(exploitationCheck);
 
+        artexCheck = new JCheckBox("Enable ARTEX", false);
+        artexStatusLabel = new JLabel("");
+
         JScrollPane checksScroll = new JScrollPane(checksPanel);
         checksScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         checksScroll.setBorder(BorderFactory.createEmptyBorder());
@@ -408,6 +413,24 @@ public class GuiModulesPanel extends JPanel {
 
     public boolean isExploitationEnabled() {
         return exploitationCheck.isSelected();
+    }
+
+    /** Returns true when ARTEX is toggled on (via status bar). */
+    public boolean isArtexEnabled() {
+        return artexCheck.isSelected();
+    }
+
+    /** Set ARTEX enabled state from the status bar toggle. */
+    public void setArtexEnabled(boolean enabled) {
+        artexCheck.setSelected(enabled);
+    }
+
+    /** No-op -- ARTEX status is now shown in the status bar. */
+    public void refreshArtexStatus() {
+    }
+
+    /** No-op -- ARTEX status is now shown in the status bar. */
+    public void setArtexStatus(String text, boolean ok) {
     }
 
     private void updateCredentialFields() {

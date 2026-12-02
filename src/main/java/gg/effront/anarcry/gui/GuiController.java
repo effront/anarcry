@@ -1,5 +1,10 @@
 package gg.effront.anarcry.gui;
 
+import gg.effront.anarcry.artex.ArtexClient;
+import gg.effront.anarcry.artex.ArtexConfig;
+import gg.effront.anarcry.artex.ArtexConfigStore;
+import gg.effront.anarcry.artex.TaskOrchestrator;
+import gg.effront.anarcry.mcp.McpServer;
 import gg.effront.anarcry.model.AuthType;
 import gg.effront.anarcry.model.Finding;
 import gg.effront.anarcry.model.RequestRecord;
@@ -16,6 +21,7 @@ import gg.effront.anarcry.scanner.auth.harvester.Harvester;
 import gg.effront.anarcry.scanner.auth.harvester.HarvesterRegistry;
 import gg.effront.anarcry.scanner.util.WafState;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -39,6 +45,18 @@ public class GuiController {
     private volatile Set<String> scopeHosts = Set.of();
     private volatile String sessionCookie = "";
 
+    // -- Lifecycle callbacks (stored for ARTEX orchestrator wiring)
+    // ----------------
+    private volatile Consumer<ScanEvent> scanEventCb;
+    private volatile Runnable onScanStartCb;
+    private volatile Runnable onScanFinishCb;
+
+    // -- ARTEX integration fields -------------------------------------------------
+    private volatile TaskOrchestrator artexOrchestrator;
+    private volatile String artexTaskId;
+    private volatile ArtexClient artexClient;
+    private volatile McpServer mcpServer;
+
     /**
      * Creates a controller wired to the given GUI callbacks.
      *
@@ -59,16 +77,19 @@ public class GuiController {
      * start/done).
      */
     public void setOnScanEvent(Consumer<ScanEvent> cb) {
+        this.scanEventCb = cb;
         scanRunner.setOnScanEvent(cb);
     }
 
     /** Registers a callback invoked when the scan begins executing. */
     public void setOnScanStart(Runnable r) {
+        this.onScanStartCb = r;
         scanRunner.setOnScanStart(r);
     }
 
     /** Registers a callback invoked when the scan finishes (success or error). */
     public void setOnScanFinish(Runnable r) {
+        this.onScanFinishCb = r;
         scanRunner.setOnScanFinish(r);
     }
 
@@ -101,6 +122,19 @@ public class GuiController {
 
     public void startScan(String target, AuthType authType, String cred1, String cred2, Set<String> modules,
             Consumer<RequestRecord> requestLogCb, boolean exploitationEnabled, boolean debugMode) {
+        startScan(target, authType, cred1, cred2, modules, requestLogCb, exploitationEnabled, debugMode, false);
+    }
+
+    /**
+     * Full startScan with ARTEX mode flag.
+     *
+     * @param artexEnabled
+     *            when true, the scan is coordinated via ARTEX middleware using
+     *            TaskOrchestrator; local scan runs alongside a remote ARTEX task
+     */
+    public void startScan(String target, AuthType authType, String cred1, String cred2, Set<String> modules,
+            Consumer<RequestRecord> requestLogCb, boolean exploitationEnabled, boolean debugMode,
+            boolean artexEnabled) {
 
         if (target == null || target.isBlank() || "https://".equals(target)) {
             logCb.accept("[!] Target nao informado");
@@ -161,7 +195,103 @@ public class GuiController {
         ScanContext ctx = new ScanContext(target, jwt, jwt2, modules, cfg, requestLogCb, new DiscoveredPaths(),
                 new WafState(), credStore);
         lastScanContext = ctx;
-        scanRunner.run(ctx);
+
+        if (artexEnabled) {
+            startArtexScan(ctx);
+        } else {
+            scanRunner.run(ctx);
+        }
+    }
+
+    // -- ARTEX scan orchestration -------------------------------------------------
+
+    private void startArtexScan(ScanContext ctx) {
+        ArtexConfigStore store = ArtexConfigStore.load();
+        if (!store.isConfigured()) {
+            logCb.accept("[!] [ARTEX] Middleware not configured -- falling back to local scan");
+            scanRunner.run(ctx);
+            return;
+        }
+
+        logCb.accept("[*] [ARTEX] Initializing coordinated scan (AnarCry + ARTEX)");
+
+        // Auto-start MCP server so ARTEX workers can call back into AnarCry
+        ensureMcpServerRunning(store);
+
+        // Create ARTEX client and authenticate
+        try {
+            ArtexConfig artexCfg = store.toArtexConfig();
+            artexClient = new ArtexClient(artexCfg);
+            artexClient.login();
+            logCb.accept("[+] [ARTEX] Authenticated to " + artexCfg.baseUrl());
+        } catch (Exception e) {
+            logCb.accept("[!] [ARTEX] Authentication failed -- " + e.getMessage());
+            logCb.accept("[*] [ARTEX] Falling back to local-only scan");
+            scanRunner.run(ctx);
+            return;
+        }
+
+        // Create TaskOrchestrator with external callbacks wired to GUI
+        artexOrchestrator = new TaskOrchestrator(artexClient, msg -> logCb.accept("[ARTEX] " + msg));
+        artexOrchestrator.setExternalFindingCallback(findingCb);
+
+        // Wire scan lifecycle callbacks so the GUI sees progress from the
+        // orchestrator's internal ScanRunner (module start/done, scan start/done)
+        if (scanEventCb != null) {
+            artexOrchestrator.setExternalEventCallback(scanEventCb);
+        }
+        if (onScanStartCb != null) {
+            artexOrchestrator.setExternalOnScanStart(onScanStartCb);
+        }
+        if (onScanFinishCb != null) {
+            artexOrchestrator.setExternalOnScanFinish(onScanFinishCb);
+        }
+
+        // Start the coordinated scan
+        try {
+            artexTaskId = artexOrchestrator.startScan(ctx);
+            logCb.accept("[+] [ARTEX] Coordinated scan started -- task " + artexTaskId);
+            logCb.accept("[*] [ARTEX] AnarCry + ARTEX dual-engine mode active");
+        } catch (Exception e) {
+            logCb.accept("[!] [ARTEX] Failed to start coordinated scan -- " + e.getMessage());
+            logCb.accept("[*] [ARTEX] Falling back to local-only scan");
+            cleanupArtex();
+            scanRunner.run(ctx);
+        }
+    }
+
+    private void ensureMcpServerRunning(ArtexConfigStore store) {
+        if (mcpServer != null) {
+            return;
+        }
+        try {
+            int port = store.mcpPort();
+            int maxConcurrent = store.mcpMaxConcurrent();
+            mcpServer = new McpServer(port, maxConcurrent, 120, msg -> logCb.accept("[ARTEX] " + msg));
+            mcpServer.start();
+            logCb.accept(
+                    "[+] [ARTEX] MCP server started on :" + port + " -- ARTEX workers can now invoke AnarCry modules");
+        } catch (Exception e) {
+            logCb.accept("[!] [ARTEX] MCP server failed to start -- " + e.getMessage());
+            mcpServer = null;
+        }
+    }
+
+    private void cleanupArtex() {
+        if (artexOrchestrator != null) {
+            artexOrchestrator.shutdown();
+            artexOrchestrator = null;
+        }
+        artexTaskId = null;
+        if (artexClient != null) {
+            artexClient.close();
+            artexClient = null;
+        }
+    }
+
+    /** Returns true if an ARTEX orchestrator is currently active. */
+    public boolean isArtexActive() {
+        return artexOrchestrator != null && artexTaskId != null;
     }
 
     public void setScopeHosts(Set<String> hosts) {
@@ -174,8 +304,28 @@ public class GuiController {
 
     /** Requests immediate cancellation of any running scan. */
     public void stopScan() {
-        scanRunner.shutdown();
-        logCb.accept("[*] Scan interrompido");
+        if (artexOrchestrator != null && artexTaskId != null) {
+            logCb.accept("[*] [ARTEX] Stopping coordinated scan...");
+            artexOrchestrator.stopScan(artexTaskId);
+
+            // Pull remote findings from ARTEX before cleanup
+            logCb.accept("[*] [ARTEX] Pulling remote findings...");
+            List<Finding> remoteFindings = artexOrchestrator.pullArtexFindings(artexTaskId);
+            if (!remoteFindings.isEmpty()) {
+                logCb.accept("[+] [ARTEX] Received " + remoteFindings.size() + " finding(s) from ARTEX remote engine");
+                for (Finding f : remoteFindings) {
+                    findingCb.accept(f);
+                }
+            } else {
+                logCb.accept("[~] [ARTEX] No remote findings from ARTEX");
+            }
+
+            cleanupArtex();
+            logCb.accept("[*] [ARTEX] Coordinated scan stopped");
+        } else {
+            scanRunner.shutdown();
+            logCb.accept("[*] Scan interrompido");
+        }
     }
 
     /** Returns the last scan context, or null if no scan ran. */

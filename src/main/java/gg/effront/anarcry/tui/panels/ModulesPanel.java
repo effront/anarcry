@@ -9,7 +9,13 @@ import com.googlecode.lanterna.gui2.EmptySpace;
 import com.googlecode.lanterna.gui2.Label;
 import com.googlecode.lanterna.gui2.LinearLayout;
 import com.googlecode.lanterna.gui2.Panel;
+import gg.effront.anarcry.artex.ArtexClient;
+import gg.effront.anarcry.artex.ArtexConfig;
+import gg.effront.anarcry.artex.ArtexConfigStore;
+import gg.effront.anarcry.artex.TaskOrchestrator;
+import gg.effront.anarcry.mcp.McpServer;
 import gg.effront.anarcry.model.AuthType;
+import gg.effront.anarcry.model.Finding;
 import gg.effront.anarcry.model.RequestRecord;
 import gg.effront.anarcry.scanner.DiscoveredPaths;
 import gg.effront.anarcry.scanner.ScanConfig;
@@ -85,7 +91,17 @@ public class ModulesPanel extends Panel {
     private final CheckBox authFlowCheck;
     private final CheckBox cspApiDiscoveryCheck;
     private final CheckBox exploitationCheck;
+    private final CheckBox artexCheck;
     private final List<CheckBox> allModuleChecks = new ArrayList<>();
+
+    // -- ARTEX integration fields -------------------------------------------------
+    private volatile TaskOrchestrator artexOrchestrator;
+    private volatile String artexTaskId;
+    private volatile ArtexClient artexClient;
+    private volatile McpServer mcpServer;
+    private Consumer<Finding> findingCallback = f -> {
+    };
+
     private final PasteableTextBox targetBox;
     private final PasteableTextBox jwtTokenBox;
     private final PasteableTextBox jwtToken2Box;
@@ -283,6 +299,21 @@ public class ModulesPanel extends Panel {
         addComponent(exploitationCheck);
 
         addComponent(new EmptySpace(new TerminalSize(1, 1)));
+        Label artexLabel = new Label("── ARTEX ───────────────");
+        artexLabel.setForegroundColor(com.googlecode.lanterna.TextColor.ANSI.CYAN);
+        addComponent(artexLabel);
+        boolean artexConfigured = ArtexConfigStore.load().isConfigured();
+        artexCheck = new CheckBox("Enable ARTEX (coordinated scan)");
+        artexCheck.setChecked(false);
+        artexCheck.setEnabled(artexConfigured);
+        addComponent(artexCheck);
+        if (!artexConfigured) {
+            Label artexHint = new Label("  (configure in ARTEX tab first)");
+            artexHint.setForegroundColor(com.googlecode.lanterna.TextColor.ANSI.WHITE);
+            addComponent(artexHint);
+        }
+
+        addComponent(new EmptySpace(new TerminalSize(1, 1)));
         addComponent(new Label("─".repeat(width - 2)));
 
         addComponent(new EmptySpace(new TerminalSize(1, 1)));
@@ -326,10 +357,7 @@ public class ModulesPanel extends Panel {
 
         addComponent(new Button("Iniciar", this::onStart));
         addComponent(new EmptySpace(new TerminalSize(1, 1)));
-        addComponent(new Button("Parar", () -> {
-            scanRunner.shutdown();
-            logPanel.log("[*] Scan interrompido");
-        }));
+        addComponent(new Button("Parar", this::onStop));
     }
 
     public void updateLogPanel(LogPanel newLogPanel) {
@@ -680,6 +708,130 @@ public class ModulesPanel extends Panel {
                 exploit, null, debug);
         ScanContext ctx = new ScanContext(target, jwt, jwt2, modules, cfg, requestLogCb, new DiscoveredPaths(),
                 new WafState(), credStore);
-        scanRunner.run(ctx);
+
+        if (artexCheck.isChecked() && artexCheck.isEnabled()) {
+            startArtexScan(ctx);
+        } else {
+            scanRunner.run(ctx);
+        }
+    }
+
+    // -- ARTEX integration --------------------------------------------------------
+
+    /** Returns true when the ARTEX checkbox is both enabled and selected. */
+    public boolean isArtexEnabled() {
+        return artexCheck.isEnabled() && artexCheck.isChecked();
+    }
+
+    /**
+     * Sets an external finding callback for ARTEX mode. Called by AnarCryTui to
+     * route findings from TaskOrchestrator's internal ScanRunner to the TUI
+     * findingCb.
+     */
+    public void setFindingCallback(Consumer<Finding> cb) {
+        this.findingCallback = cb != null ? cb : f -> {
+        };
+    }
+
+    /** Returns true if an ARTEX orchestrator is currently active. */
+    public boolean isArtexActive() {
+        return artexOrchestrator != null && artexTaskId != null;
+    }
+
+    private void onStop() {
+        if (artexOrchestrator != null && artexTaskId != null) {
+            logPanel.log("[*] [ARTEX] Stopping coordinated scan...");
+            artexOrchestrator.stopScan(artexTaskId);
+
+            // Pull remote findings from ARTEX
+            logPanel.log("[*] [ARTEX] Pulling remote findings...");
+            List<Finding> remoteFindings = artexOrchestrator.pullArtexFindings(artexTaskId);
+            if (!remoteFindings.isEmpty()) {
+                logPanel.log("[+] [ARTEX] Received " + remoteFindings.size() + " finding(s) from ARTEX remote engine");
+                for (Finding f : remoteFindings) {
+                    findingCallback.accept(f);
+                }
+            } else {
+                logPanel.log("[~] [ARTEX] No remote findings from ARTEX");
+            }
+
+            cleanupArtex();
+            logPanel.log("[*] [ARTEX] Coordinated scan stopped");
+        } else {
+            scanRunner.shutdown();
+            logPanel.log("[*] Scan interrompido");
+        }
+    }
+
+    private void startArtexScan(ScanContext ctx) {
+        ArtexConfigStore store = ArtexConfigStore.load();
+        if (!store.isConfigured()) {
+            logPanel.log("[!] [ARTEX] Middleware not configured -- falling back to local scan");
+            scanRunner.run(ctx);
+            return;
+        }
+
+        logPanel.log("[*] [ARTEX] Initializing coordinated scan (AnarCry + ARTEX)");
+
+        // Auto-start MCP server so ARTEX workers can call back into AnarCry
+        ensureMcpServerRunning(store);
+
+        // Create ARTEX client and authenticate
+        try {
+            ArtexConfig artexCfg = store.toArtexConfig();
+            artexClient = new ArtexClient(artexCfg);
+            artexClient.login();
+            logPanel.log("[+] [ARTEX] Authenticated to " + artexCfg.baseUrl());
+        } catch (Exception e) {
+            logPanel.log("[!] [ARTEX] Authentication failed -- " + e.getMessage());
+            logPanel.log("[*] [ARTEX] Falling back to local-only scan");
+            scanRunner.run(ctx);
+            return;
+        }
+
+        // Create TaskOrchestrator with finding callback wired to TUI
+        artexOrchestrator = new TaskOrchestrator(artexClient, msg -> logPanel.log("[ARTEX] " + msg));
+        artexOrchestrator.setExternalFindingCallback(findingCallback);
+
+        // Start the coordinated scan
+        try {
+            artexTaskId = artexOrchestrator.startScan(ctx);
+            logPanel.log("[+] [ARTEX] Coordinated scan started -- task " + artexTaskId);
+            logPanel.log("[*] [ARTEX] AnarCry + ARTEX dual-engine mode active");
+        } catch (Exception e) {
+            logPanel.log("[!] [ARTEX] Failed to start coordinated scan -- " + e.getMessage());
+            logPanel.log("[*] [ARTEX] Falling back to local-only scan");
+            cleanupArtex();
+            scanRunner.run(ctx);
+        }
+    }
+
+    private void ensureMcpServerRunning(ArtexConfigStore store) {
+        if (mcpServer != null) {
+            return;
+        }
+        try {
+            int port = store.mcpPort();
+            int maxConcurrent = store.mcpMaxConcurrent();
+            mcpServer = new McpServer(port, maxConcurrent, 120, msg -> logPanel.log("[ARTEX] " + msg));
+            mcpServer.start();
+            logPanel.log(
+                    "[+] [ARTEX] MCP server started on :" + port + " -- ARTEX workers can now invoke AnarCry modules");
+        } catch (Exception e) {
+            logPanel.log("[!] [ARTEX] MCP server failed to start -- " + e.getMessage());
+            mcpServer = null;
+        }
+    }
+
+    private void cleanupArtex() {
+        if (artexOrchestrator != null) {
+            artexOrchestrator.shutdown();
+            artexOrchestrator = null;
+        }
+        artexTaskId = null;
+        if (artexClient != null) {
+            artexClient.close();
+            artexClient = null;
+        }
     }
 }

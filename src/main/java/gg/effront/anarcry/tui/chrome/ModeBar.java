@@ -45,7 +45,8 @@ public class ModeBar extends Panel {
     }
 
     private void refresh() {
-        for (int i = 0; i < MODES.length; i++) {
+        int visible = Math.min(MODES.length, tabs.length);
+        for (int i = 0; i < visible; i++) {
             Mode m = MODES[i];
             tabs[i].setText(buildTabText(i, m));
             if (m == activeMode) {

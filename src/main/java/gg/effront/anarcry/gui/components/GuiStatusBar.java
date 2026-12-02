@@ -42,11 +42,13 @@ public class GuiStatusBar extends JPanel {
     private final JLabel searchLabel;
     private final JLabel cookiesLabel;
     private final JLabel proxyLabel;
+    private final JLabel artexLabel;
     private final JLabel versionLabel;
 
     private Runnable onSearchClick;
     private Runnable onCookiesClick;
     private Runnable onProxyClick;
+    private Runnable onArtexClick;
     private Runnable onSettingsClick;
     private Runnable onThemeClick;
     private Runnable onGithubClick;
@@ -183,6 +185,20 @@ public class GuiStatusBar extends JPanel {
             }
         });
 
+        artexLabel = new JLabel("ARTEX: OFF");
+        artexLabel.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        artexLabel.setForeground(COLOR_INFO);
+        artexLabel.setToolTipText("ARTEX Middleware -- click to toggle");
+        artexLabel.addMouseListener(new MouseAdapter() {
+
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (onArtexClick != null) {
+                    onArtexClick.run();
+                }
+            }
+        });
+
         privacyToggle = new JToggleButton("Privacy: OFF");
         privacyToggle.setFocusable(false);
         privacyToggle.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
@@ -199,6 +215,8 @@ public class GuiStatusBar extends JPanel {
         right.add(cookiesLabel);
         right.add(separator());
         right.add(proxyLabel);
+        right.add(separator());
+        right.add(artexLabel);
         right.add(separator());
         right.add(privacyToggle);
         right.add(separator());
@@ -240,6 +258,17 @@ public class GuiStatusBar extends JPanel {
 
     public void setOnKeybindingsClick(Runnable action) {
         this.onKeybindingsClick = action;
+    }
+
+    public void setOnArtexClick(Runnable action) {
+        this.onArtexClick = action;
+    }
+
+    public void setArtexEnabled(boolean on) {
+        SwingUtilities.invokeLater(() -> {
+            artexLabel.setText(on ? "ARTEX: ON" : "ARTEX: OFF");
+            artexLabel.setForeground(on ? new Color(0x4E, 0xC9, 0xB0) : COLOR_INFO);
+        });
     }
 
     public void setProxyEnabled(boolean on) {

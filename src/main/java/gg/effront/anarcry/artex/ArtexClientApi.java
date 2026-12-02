@@ -128,6 +128,26 @@ public interface ArtexClientApi {
      */
     CompletableFuture<JsonObject> getTaskStatus(String taskId);
 
+    // -- Task listing ------------------------------------------------------------
+
+    /**
+     * Lists all tasks known to the ARTEX gateway.
+     *
+     * @return future resolving to a JSON object with "tasks" array and "active" id
+     */
+    CompletableFuture<JsonObject> listTasks();
+
+    /**
+     * Fetches recent activity for a task.
+     *
+     * @param taskId
+     *            the ARTEX task ID
+     * @param limit
+     *            max items to return
+     * @return future resolving to a JSON object with "items" array and "cursor"
+     */
+    CompletableFuture<JsonObject> getTaskActivity(String taskId, int limit);
+
     // -- Health ------------------------------------------------------------------
 
     /**

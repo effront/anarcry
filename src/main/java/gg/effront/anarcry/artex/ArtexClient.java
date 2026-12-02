@@ -227,6 +227,26 @@ public class ArtexClient implements ArtexClientApi {
         });
     }
 
+    // -- Task listing (ArtexClientApi)
+    // -----------------------------------------------
+
+    @Override
+    public CompletableFuture<JsonObject> listTasks() {
+        return CompletableFuture.supplyAsync(() -> {
+            HttpResponse<String> resp = execute("GET", "/api/tasks", null);
+            return gson.fromJson(resp.body(), JsonObject.class);
+        });
+    }
+
+    @Override
+    public CompletableFuture<JsonObject> getTaskActivity(String taskId, int limit) {
+        return CompletableFuture.supplyAsync(() -> {
+            HttpResponse<String> resp = execute("GET", "/api/exploration/activity?task=" + taskId + "&limit=" + limit,
+                    null);
+            return gson.fromJson(resp.body(), JsonObject.class);
+        });
+    }
+
     // -- Health (ArtexClientApi) --------------------------------------------------
 
     @Override

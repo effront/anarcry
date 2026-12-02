@@ -14,6 +14,12 @@ import gg.effront.anarcry.gui.views.FindingDetailDialog;
 import gg.effront.anarcry.gui.views.FindingsView;
 import gg.effront.anarcry.gui.views.GlobalSearchDialog;
 import gg.effront.anarcry.gui.views.PreferencesDialog;
+import gg.effront.anarcry.artex.ArtexClient;
+import gg.effront.anarcry.artex.ArtexConfigStore;
+import gg.effront.anarcry.artex.ArtexStatusService;
+import gg.effront.anarcry.gui.views.ArtexConfigView;
+import gg.effront.anarcry.gui.views.ArtexDashboardView;
+import gg.effront.anarcry.gui.views.FusionView;
 import gg.effront.anarcry.gui.views.AssistantView;
 import gg.effront.anarcry.gui.views.ApiClientView;
 import gg.effront.anarcry.gui.views.DbExplorerView;
@@ -29,6 +35,7 @@ import gg.effront.anarcry.scanner.DiscoveredPaths;
 import gg.effront.anarcry.scanner.ScanEvent;
 
 import java.awt.BorderLayout;
+import java.time.Duration;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.KeyEventDispatcher;
@@ -83,6 +90,9 @@ public class AnarCryGui {
     private DbExplorerView dbExplorerView;
     private FuzzerView fuzzerView;
     private FtpExplorerView ftpExplorerView;
+    private ArtexConfigView artexConfigView;
+    private ArtexDashboardView artexDashboardView;
+    private FusionView fusionView;
     private AssistantView assistantView;
 
     private JTabbedPane tabs;
@@ -121,6 +131,9 @@ public class AnarCryGui {
         apiClientView = new ApiClientView();
         dbExplorerView = new DbExplorerView();
         ftpExplorerView = new FtpExplorerView();
+        artexConfigView = new ArtexConfigView();
+        artexDashboardView = new ArtexDashboardView();
+        fusionView = new FusionView();
         assistantView = new AssistantView();
 
         resetSeverityCounts();
@@ -150,6 +163,36 @@ public class AnarCryGui {
             prefillFromEnv(env);
         }
         assistantView.configure(env != null ? env.asMap() : java.util.Map.of());
+
+        ArtexConfigStore artexStore = ArtexConfigStore.load();
+        if (env != null) {
+            artexStore.mergeFromEnv(env.artexUrl(), env.artexUser(), env.artexPassword());
+        }
+        artexConfigView.setOnStatusChange(reachable -> {
+            statusBar.setArtexEnabled(reachable);
+            if (reachable) {
+                modulesPanel.setArtexEnabled(true);
+                ArtexConfigStore freshStore = ArtexConfigStore.load();
+                if (freshStore.isConfigured()) {
+                    ArtexClient client = new ArtexClient(freshStore.toArtexConfig());
+                    artexDashboardView.setArtexClient(client);
+                    ArtexStatusService svc = new ArtexStatusService(client, logPane::log);
+                    artexDashboardView.setStatusService(svc);
+                    svc.startPolling(Duration.ofSeconds(15));
+                }
+            }
+        });
+        artexConfigView.loadConfig(artexStore);
+        artexConfigView.setLogCallback(logPane::log);
+
+        artexDashboardView.setMcpCardVisible(artexStore.mcpEnabled());
+        if (artexStore.isConfigured()) {
+            ArtexClient artexClient = new ArtexClient(artexStore.toArtexConfig());
+            artexDashboardView.setArtexClient(artexClient);
+            ArtexStatusService artexStatusService = new ArtexStatusService(artexClient, logPane::log);
+            artexDashboardView.setStatusService(artexStatusService);
+            artexStatusService.startPolling(Duration.ofSeconds(15));
+        }
 
         repeaterView.setSendToFuzzerCallback((method, url, headers, body) -> {
             fuzzerView.loadRequest(method, url, headers, body);
@@ -224,9 +267,13 @@ public class AnarCryGui {
         startScanAction = () -> {
             String target = modulesPanel.getTarget();
             statusBar.setTarget(target);
+            boolean artexEnabled = modulesPanel.isArtexEnabled();
+            if (artexEnabled) {
+                statusBar.setTarget(target + " [ARTEX]");
+            }
             controller.startScan(target, modulesPanel.getAuthType(), modulesPanel.getJwt(), modulesPanel.getJwt2(),
                     modulesPanel.getEnabledModules(), siteMapView::addRecord, modulesPanel.isExploitationEnabled(),
-                    logPane.isDebugEnabled());
+                    logPane.isDebugEnabled(), artexEnabled);
         };
 
         modulesPanel.setOnStart(startScanAction);
@@ -279,6 +326,9 @@ public class AnarCryGui {
         tabs.addTab("API Client", apiClientView);
         tabs.addTab("DB Explorer", dbExplorerView);
         tabs.addTab("FTP Explorer", ftpExplorerView);
+        tabs.addTab("ARTEX", artexConfigView);
+        tabs.addTab("ARTEX Status", artexDashboardView);
+        tabs.addTab("Fusion", fusionView);
         tabs.addTab("Assistant", assistantView);
         tabs.setSelectedIndex(1);
 
@@ -317,6 +367,20 @@ public class AnarCryGui {
         });
 
         statusBar.setOnLicenseClick(() -> openPreferences("License"));
+
+        statusBar.setOnArtexClick(() -> {
+            boolean wasOn = modulesPanel.isArtexEnabled();
+            boolean configured = ArtexConfigStore.load().isConfigured();
+            if (!configured) {
+                statusBar.setArtexEnabled(false);
+                modulesPanel.setArtexEnabled(false);
+                tabs.setSelectedComponent(artexConfigView);
+                return;
+            }
+            modulesPanel.setArtexEnabled(!wasOn);
+            statusBar.setArtexEnabled(!wasOn);
+        });
+        statusBar.setArtexEnabled(false);
 
         apiClientView.setProxyStatusCallback(on -> statusBar.setProxyEnabled(on));
 
