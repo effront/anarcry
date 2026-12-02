@@ -1,7 +1,6 @@
 package gg.effront.anarcry.artex;
 
 import gg.effront.anarcry.mcp.McpServer;
-import gg.effront.anarcry.mcp.McpSessionManager;
 
 import java.time.Duration;
 import java.util.List;

@@ -467,20 +467,23 @@ public class ArtexDashboardView extends JPanel implements StatusListener {
             first = false;
         }
         if (h > 0) {
-            if (!first)
+            if (!first) {
                 sb.append(" ");
+            }
             sb.append("H:").append(h);
             first = false;
         }
         if (m > 0) {
-            if (!first)
+            if (!first) {
                 sb.append(" ");
+            }
             sb.append("M:").append(m);
             first = false;
         }
         if (l > 0) {
-            if (!first)
+            if (!first) {
                 sb.append(" ");
+            }
             sb.append("L:").append(l);
         }
         sb.append(")");

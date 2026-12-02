@@ -2,6 +2,7 @@ package gg.effront.anarcry.artex;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.annotations.SerializedName;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -21,17 +22,32 @@ public final class ArtexConfigStore {
     private static final Path CONFIG_FILE = CONFIG_DIR.resolve("artex.json");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
-    // -- Persisted fields (snake_case for JSON) ----------------------------------
+    // -- Persisted fields
+    // -----------------------------------------------------------
 
-    private String base_url = "";
+    @SerializedName("base_url")
+    private String baseUrlField = "";
+
     private String username = "ARTEX";
     private String password = "";
-    private int connect_timeout_seconds = 10;
-    private int read_timeout_seconds = 30;
-    private boolean mcp_enabled = false;
-    private int mcp_port = 9900;
-    private int mcp_max_concurrent = 4;
-    private boolean auto_connect = false;
+
+    @SerializedName("connect_timeout_seconds")
+    private int connectTimeoutField = 10;
+
+    @SerializedName("read_timeout_seconds")
+    private int readTimeoutField = 30;
+
+    @SerializedName("mcp_enabled")
+    private boolean mcpEnabledField = false;
+
+    @SerializedName("mcp_port")
+    private int mcpPortField = 9900;
+
+    @SerializedName("mcp_max_concurrent")
+    private int mcpMaxConcurrentField = 4;
+
+    @SerializedName("auto_connect")
+    private boolean autoConnectField = false;
 
     // -- Factory / persistence ---------------------------------------------------
 
@@ -57,8 +73,8 @@ public final class ArtexConfigStore {
      * seeds the initial config.
      */
     public void mergeFromEnv(String envUrl, String envUser, String envPassword) {
-        if ((base_url == null || base_url.isBlank()) && envUrl != null && !envUrl.isBlank()) {
-            base_url = envUrl;
+        if ((baseUrlField == null || baseUrlField.isBlank()) && envUrl != null && !envUrl.isBlank()) {
+            baseUrlField = envUrl;
         }
         if (("ARTEX".equals(username) || username == null || username.isBlank()) && envUser != null
                 && !envUser.isBlank()) {
@@ -77,7 +93,7 @@ public final class ArtexConfigStore {
 
     /** Convert to the existing {@link ArtexConfig} record used by ArtexClient. */
     public ArtexConfig toArtexConfig() {
-        return new ArtexConfig(base_url, username, password, connect_timeout_seconds, read_timeout_seconds);
+        return new ArtexConfig(baseUrlField, username, password, connectTimeoutField, readTimeoutField);
     }
 
     /**
@@ -85,17 +101,17 @@ public final class ArtexConfigStore {
      * set, meaning the middleware connection can be attempted.
      */
     public boolean isConfigured() {
-        return base_url != null && !base_url.isBlank() && password != null && !password.isBlank();
+        return baseUrlField != null && !baseUrlField.isBlank() && password != null && !password.isBlank();
     }
 
     // -- Accessors ---------------------------------------------------------------
 
     public String baseUrl() {
-        return base_url;
+        return baseUrlField;
     }
 
     public void setBaseUrl(String baseUrl) {
-        this.base_url = baseUrl != null ? baseUrl : "";
+        this.baseUrlField = baseUrl != null ? baseUrl : "";
     }
 
     public String username() {
@@ -115,50 +131,50 @@ public final class ArtexConfigStore {
     }
 
     public int connectTimeoutSeconds() {
-        return connect_timeout_seconds;
+        return connectTimeoutField;
     }
 
     public void setConnectTimeoutSeconds(int seconds) {
-        this.connect_timeout_seconds = Math.max(1, Math.min(seconds, 120));
+        this.connectTimeoutField = Math.max(1, Math.min(seconds, 120));
     }
 
     public int readTimeoutSeconds() {
-        return read_timeout_seconds;
+        return readTimeoutField;
     }
 
     public void setReadTimeoutSeconds(int seconds) {
-        this.read_timeout_seconds = Math.max(1, Math.min(seconds, 300));
+        this.readTimeoutField = Math.max(1, Math.min(seconds, 300));
     }
 
     public int mcpPort() {
-        return mcp_port;
+        return mcpPortField;
     }
 
     public void setMcpPort(int port) {
-        this.mcp_port = Math.max(1024, Math.min(port, 65535));
+        this.mcpPortField = Math.max(1024, Math.min(port, 65535));
     }
 
     public int mcpMaxConcurrent() {
-        return mcp_max_concurrent;
+        return mcpMaxConcurrentField;
     }
 
     public void setMcpMaxConcurrent(int max) {
-        this.mcp_max_concurrent = Math.max(1, Math.min(max, 16));
+        this.mcpMaxConcurrentField = Math.max(1, Math.min(max, 16));
     }
 
     public boolean mcpEnabled() {
-        return mcp_enabled;
+        return mcpEnabledField;
     }
 
     public void setMcpEnabled(boolean enabled) {
-        this.mcp_enabled = enabled;
+        this.mcpEnabledField = enabled;
     }
 
     public boolean autoConnect() {
-        return auto_connect;
+        return autoConnectField;
     }
 
     public void setAutoConnect(boolean auto) {
-        this.auto_connect = auto;
+        this.autoConnectField = auto;
     }
 }

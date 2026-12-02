@@ -1,6 +1,5 @@
 package gg.effront.anarcry.tui.modes;
 
-import com.googlecode.lanterna.TerminalSize;
 import com.googlecode.lanterna.TextColor;
 import com.googlecode.lanterna.gui2.ActionListBox;
 import com.googlecode.lanterna.gui2.BorderLayout;
@@ -24,9 +23,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Set;
+
 import java.util.function.Consumer;
-import java.util.stream.Collectors;
 
 /**
  * TUI Fusion Mode -- interleaved view of AnarCry and ARTEX findings with attack

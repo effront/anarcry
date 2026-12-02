@@ -35,7 +35,7 @@ import java.util.function.Consumer;
  */
 public class ArtexConfigMode {
 
-    private static final AtomicReference<McpServer> sharedMcpServer = new AtomicReference<>();
+    private static final AtomicReference<McpServer> SHARED_MCP_SERVER = new AtomicReference<>();
 
     /** Build the ARTEX config panel (no env preload). */
     public static Component build(Consumer<String> log) {
@@ -173,10 +173,10 @@ public class ArtexConfigMode {
         }));
 
         var mcpButton = new Button("MCP Start/Stop", () -> {
-            McpServer server = sharedMcpServer.get();
+            McpServer server = SHARED_MCP_SERVER.get();
             if (server != null) {
                 server.close();
-                sharedMcpServer.set(null);
+                SHARED_MCP_SERVER.set(null);
                 statusLine.setText("[~] MCP server stopped");
                 statusLine.setForegroundColor(TextColor.ANSI.WHITE);
                 log.accept("[~] MCP server stopped from ARTEX config");
@@ -186,7 +186,7 @@ public class ArtexConfigMode {
                 try {
                     McpServer newServer = new McpServer(port, maxConcurrent, 120, log);
                     newServer.start();
-                    sharedMcpServer.set(newServer);
+                    SHARED_MCP_SERVER.set(newServer);
                     statusLine.setText("[+] MCP server running on :" + port);
                     statusLine.setForegroundColor(TextColor.ANSI.GREEN);
                 } catch (IOException ex) {
@@ -214,7 +214,7 @@ public class ArtexConfigMode {
 
     /** Returns the shared MCP server instance started from TUI, or null. */
     public static McpServer getSharedMcpServer() {
-        return sharedMcpServer.get();
+        return SHARED_MCP_SERVER.get();
     }
 
     private static void addFieldLabel(Panel p, String label) {
