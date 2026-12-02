@@ -35,6 +35,9 @@ import gg.effront.anarcry.scanner.ScanRunner;
 import gg.effront.anarcry.tui.chrome.EventLogDrawer;
 import gg.effront.anarcry.tui.chrome.ModeBar;
 import gg.effront.anarcry.tui.chrome.StatusBar;
+import gg.effront.anarcry.tui.modes.ArtexConfigMode;
+import gg.effront.anarcry.tui.modes.ArtexStatusMode;
+import gg.effront.anarcry.tui.modes.FusionMode;
 import gg.effront.anarcry.tui.modes.Mode;
 import gg.effront.anarcry.tui.modes.FuzzerMode;
 import gg.effront.anarcry.tui.modes.RepeaterMode;
@@ -302,6 +305,9 @@ public class AnarCryTui {
                 } else if (kt == KeyType.F11) {
                     EventLogDrawer.show(gui, logHistory);
                     hasBeenHandled.set(true);
+                } else if (kt == KeyType.F12) {
+                    switchMode(Mode.ARTEX_CONFIG);
+                    hasBeenHandled.set(true);
                 } else if (keyStroke instanceof MouseAction ma && ma.getActionType() == MouseActionType.CLICK_RELEASE
                         && scanning) {
                     TerminalSize ts = gui.getScreen().getTerminalSize();
@@ -393,6 +399,16 @@ public class AnarCryTui {
         if (modulesPanel == null) {
             modulesPanel = new ModulesPanel(leftW, logPanel, findingsPanel, scanRunner);
             modulesPanel.setRequestLogCb(requestCb);
+            // Wire finding callback so ARTEX orchestrator can route findings to the TUI
+            modulesPanel.setFindingCallback(f -> gui.getGUIThread().invokeLater(() -> {
+                findingHistory.add(f);
+                FindingsPanel fp = currentFindings.get();
+                if (fp != null) {
+                    fp.addFinding(f);
+                }
+                modeBar.setFindingsCount(findingHistory.size());
+                updateStatusBarCounts();
+            }));
             if (envPreload != null && envPreload.hasTarget()) {
                 modulesPanel.setTarget(envPreload.target());
                 modulesPanel.setJwt(envPreload.jwt1());
@@ -423,6 +439,9 @@ public class AnarCryTui {
             case SITEMAP -> buildSiteMapContent();
             case API_CLIENT -> buildApiClientContent();
             case ASSISTANT -> buildAssistantContent();
+            case ARTEX_CONFIG -> buildArtexConfigContent();
+            case ARTEX_STATUS -> buildArtexStatusContent();
+            case FUSION -> buildFusionContent();
         };
     }
 
@@ -544,6 +563,21 @@ public class AnarCryTui {
 
         assistantPanel.getInputBox().takeFocus();
         return wrapper;
+    }
+
+    private Component buildArtexConfigContent() {
+        return ArtexConfigMode.build(this::addToLog, envPreload);
+    }
+
+    private Component buildArtexStatusContent() {
+        ArtexStatusMode.BuildResult result = ArtexStatusMode.build(null);
+        return result.component();
+    }
+
+    private FusionMode fusionModeInstance;
+
+    private Component buildFusionContent() {
+        return FusionMode.build(this::addToLog, fm -> fusionModeInstance = fm);
     }
 
     private void initAssistant() {

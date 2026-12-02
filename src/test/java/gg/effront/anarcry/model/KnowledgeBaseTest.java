@@ -13,7 +13,7 @@ class KnowledgeBaseTest {
 
     @Test
     void loadsAll25Entries() {
-        assertEquals(47, kb.size());
+        assertEquals(51, kb.size());
     }
 
     @Test
@@ -28,7 +28,8 @@ class KnowledgeBaseTest {
                 "prototype_pollution", "cloud_misconfiguration", "backend_liveness", "clickjacking",
                 "clerk_misconfiguration", "dns_pentesting", "dom_sink_detection", "email_security", "error_disclosure",
                 "framework_config_exposure", "http_fuzzing", "js_endpoint_exposure", "rate_limit_missing",
-                "sensitive_endpoint_exposure", "waf_evasion");
+                "sensitive_endpoint_exposure", "waf_evasion", "swagger_discovery", "idor_cross_tenant", "auth_flow",
+                "csp_api_discovery");
 
         for (String id : expectedIds) {
             assertTrue(kb.byId(id).isPresent(), "Missing entry for id: " + id);
@@ -134,7 +135,8 @@ class KnowledgeBaseTest {
                 "GraphQL", "CRLF", "XXE", "SSTI", "IDOR", "HostHeader", "Actuator", "MassAssign", "CachePoisoning",
                 "ReqSmuggling", "XSS", "SQLi", "LFI", "CmdInjection", "HSTS", "CSRF", "Infra", "Secrets",
                 "RaceCondition", "Deserialization", "FileUpload", "NoSQLi", "SubTakeover", "WebSocket",
-                "ProtoPollution", "CloudMisconfig");
+                "ProtoPollution", "CloudMisconfig", "SwaggerDiscovery", "IdorCrossTenant", "AuthFlow",
+                "CspApiDiscovery");
 
         for (String key : scannerKeys) {
             Optional<KnowledgeEntry> entry = kb.byModule(key);

@@ -16,11 +16,13 @@ import java.util.Set;
 
 public class ActionPalette {
 
-    private static final List<String[]> ACTIONS = List.of(new String[]{"F1", "SCAN mode -- modules and log"},
-            new String[]{"F2", "FINDINGS mode -- findings table"},
-            new String[]{"F3", "DASHBOARD mode -- session summary"},
-            new String[]{"F4", "REPEATER mode -- request/response"}, new String[]{"F5", "NOTES mode -- scratchpad"},
-            new String[]{"F6", "REPORT mode -- export panel"},
+    private static final List<String[]> ACTIONS = List.of(new String[]{"F1", "DASHBOARD mode -- session summary"},
+            new String[]{"F2", "SCAN mode -- modules and log"}, new String[]{"F3", "TARGET mode -- target config"},
+            new String[]{"F4", "FINDINGS mode -- findings table"},
+            new String[]{"F5", "REPEATER mode -- request/response"}, new String[]{"F6", "FUZZER mode -- HTTP fuzzer"},
+            new String[]{"F7", "REPORT mode -- export panel"}, new String[]{"F8", "SITEMAP mode -- site map tree"},
+            new String[]{"F9", "API CLIENT mode -- API client"}, new String[]{"F10", "ASSISTANT mode -- AI assistant"},
+            new String[]{"F12", "ARTEX CONFIG -- ARTEX connection setup"},
             new String[]{"E", "Export menu (AnarCry / H1 / Bugcrowd / JSON / SARIF / Log)"},
             new String[]{"?", "Open this action palette"}, new String[]{"q", "Quit application"});
 
