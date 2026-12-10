@@ -28,8 +28,8 @@ public final class ArtexConfigStore {
     @SerializedName("base_url")
     private String baseUrlField = "";
 
-    private String username = "ARTEX";
-    private String password = "";
+    private String username = "ARTEX"; // NOSONAR S2068 -- default placeholder, user sets via config/env
+    private String password = ""; // NOSONAR S2068 -- empty default, real value from artex.json or .env.local
 
     @SerializedName("connect_timeout_seconds")
     private int connectTimeoutField = 10;
