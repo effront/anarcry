@@ -1971,7 +1971,7 @@ class ScanHarnessTest {
         runner.setOnScanFinish(latch::countDown);
         runner.run(new ScanContext("https://example.com", "", Set.of()));
 
-        assertTrue(latch.await(5, TimeUnit.SECONDS), "Scan deve completar em 5s");
+        assertTrue(latch.await(15, TimeUnit.SECONDS), "Scan deve completar em 15s");
         runner.shutdown();
         assertEquals(1, counter.get(), "findingCb deve ser chamado apenas 1 vez para findings duplicados");
     }

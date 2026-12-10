@@ -10,7 +10,8 @@ import java.util.Map;
 public record EnvLoader(String target, String jwt1, String jwt2, String scopeHosts, String sessionCookie,
         String assistantProvider, String assistantApiKey, String assistantModel, int assistantMaxTokens,
         String geminiApiKey, String anthropicApiKey, String openaiApiKey, String deepseekApiKey,
-        String openrouterApiKey, String notholyApiKey, String ollamaUrl) {
+        String openrouterApiKey, String notholyApiKey, String ollamaUrl, String artexUrl, String artexUser,
+        String artexPassword) {
 
     public static EnvLoader load(String path) throws IOException {
         Map<String, String> map = new HashMap<>();
@@ -51,9 +52,12 @@ public record EnvLoader(String target, String jwt1, String jwt2, String scopeHos
         String openrouterApiKey = map.getOrDefault("openrouter_api_key", "");
         String notholyApiKey = map.getOrDefault("notholy_api_key", "");
         String ollamaUrl = map.getOrDefault("ollama_url", "");
+        String artexUrl = map.getOrDefault("artex_url", "");
+        String artexUser = map.getOrDefault("artex_user", "");
+        String artexPassword = map.getOrDefault("artex_password", "");
         return new EnvLoader(target, jwt1, jwt2, scopeHosts, sessionCookie, assistantProvider, assistantApiKey,
                 assistantModel, assistantMaxTokens, geminiApiKey, anthropicApiKey, openaiApiKey, deepseekApiKey,
-                openrouterApiKey, notholyApiKey, ollamaUrl);
+                openrouterApiKey, notholyApiKey, ollamaUrl, artexUrl, artexUser, artexPassword);
     }
 
     public boolean hasTarget() {
@@ -88,6 +92,9 @@ public record EnvLoader(String target, String jwt1, String jwt2, String scopeHos
         m.put("openrouter_api_key", openrouterApiKey != null ? openrouterApiKey : "");
         m.put("notholy_api_key", notholyApiKey != null ? notholyApiKey : "");
         m.put("ollama_url", ollamaUrl != null ? ollamaUrl : "");
+        m.put("artex_url", artexUrl != null ? artexUrl : "");
+        m.put("artex_user", artexUser != null ? artexUser : "");
+        m.put("artex_password", artexPassword != null ? artexPassword : "");
         return Collections.unmodifiableMap(m);
     }
 

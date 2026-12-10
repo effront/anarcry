@@ -10,6 +10,7 @@ import gg.effront.anarcry.fuzzer.PayloadProcessor;
 import gg.effront.anarcry.fuzzer.PayloadSource;
 import gg.effront.anarcry.fuzzer.RangePayloadSource;
 import gg.effront.anarcry.gui.AnarCryGui;
+import gg.effront.anarcry.mcp.McpServer;
 import gg.effront.anarcry.util.HttpRequestUtil;
 import gg.effront.anarcry.model.Finding;
 import gg.effront.anarcry.report.ReportEngine;
@@ -34,71 +35,123 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 public class Main {
 
     private static final int HEADLESS_TIMEOUT_MINUTES = 10;
 
     public static void main(String[] args) throws Exception {
-        EnvLoader env = null;
-        boolean headless = false;
-        boolean tui = false;
-        String target = null;
-        String format = "anarcry";
-        String fuzzConfig = null;
-        int timeoutMinutes = HEADLESS_TIMEOUT_MINUTES;
+        CliArgs cli = parseArgs(args);
 
+        if (cli.fuzzConfig != null) {
+            runFuzz(cli.fuzzConfig);
+        } else if (cli.mcp) {
+            runMcp(cli.mcpPort);
+        } else if (cli.headless) {
+            runHeadless(cli.env, cli.target, cli.modules, cli.timeoutMinutes, cli.format);
+        } else if (cli.tui) {
+            new AnarCryTui().start(cli.env);
+        } else {
+            new AnarCryGui().start(cli.env);
+        }
+    }
+
+    private static CliArgs parseArgs(String[] args) throws java.io.IOException {
+        CliArgs cli = new CliArgs();
         int idx = 0;
         while (idx < args.length) {
-            String arg = args[idx];
-            if ("--env".equals(arg) && idx + 1 < args.length) {
-                env = EnvLoader.load(args[idx + 1]);
-                System.err.println("[env] carregado: target=" + env.target() + " jwt1="
-                        + (env.jwt1().isBlank() ? "(vazio)" : "(set)") + " jwt2="
-                        + (env.jwt2().isBlank() ? "(vazio)" : "(set)"));
-                idx += 2;
-            } else if ("--headless".equals(arg) || "--e2e".equals(arg)) {
-                headless = true;
-                idx++;
-            } else if ("--tui".equals(arg)) {
-                tui = true;
-                idx++;
-            } else if ("--fuzz".equals(arg) && idx + 1 < args.length) {
-                fuzzConfig = args[idx + 1];
-                idx += 2;
-            } else if ("--target".equals(arg) && idx + 1 < args.length) {
-                target = args[idx + 1];
-                idx += 2;
-            } else if ("--timeout".equals(arg) && idx + 1 < args.length) {
-                timeoutMinutes = Integer.parseInt(args[idx + 1]);
-                idx += 2;
-            } else if ("--format".equals(arg) && idx + 1 < args.length) {
-                format = args[idx + 1];
-                idx += 2;
-            } else {
-                idx++;
-            }
+            idx = parseNextArg(args, idx, cli);
         }
+        if (cli.env == null) {
+            cli.env = tryAutoLoadEnv();
+        }
+        return cli;
+    }
 
-        if (env == null) {
-            Path dotEnv = Path.of(".env.local");
-            if (Files.isRegularFile(dotEnv)) {
-                env = EnvLoader.load(dotEnv.toString());
-                System.err.println("[env] auto-loaded .env.local: target=" + env.target() + " jwt1="
-                        + (env.jwt1().isBlank() ? "(vazio)" : "(set)") + " jwt2="
-                        + (env.jwt2().isBlank() ? "(vazio)" : "(set)"));
-            }
+    private static int parseNextArg(String[] args, int idx, CliArgs cli) throws java.io.IOException {
+        String arg = args[idx];
+        if ("--env".equals(arg) && idx + 1 < args.length) {
+            cli.env = EnvLoader.load(args[idx + 1]);
+            logEnv(cli.env, "carregado");
+            return idx + 2;
+        } else if ("--headless".equals(arg) || "--e2e".equals(arg)) {
+            cli.headless = true;
+            return idx + 1;
+        } else if ("--tui".equals(arg)) {
+            cli.tui = true;
+            return idx + 1;
+        } else if ("--fuzz".equals(arg) && idx + 1 < args.length) {
+            cli.fuzzConfig = args[idx + 1];
+            return idx + 2;
+        } else if ("--mcp".equals(arg)) {
+            cli.mcp = true;
+            return idx + 1;
+        } else if ("--mcp-port".equals(arg) && idx + 1 < args.length) {
+            cli.mcpPort = Integer.parseInt(args[idx + 1]);
+            cli.mcp = true;
+            return idx + 2;
+        } else if ("--target".equals(arg) && idx + 1 < args.length) {
+            cli.target = args[idx + 1];
+            return idx + 2;
+        } else if ("--modules".equals(arg) && idx + 1 < args.length) {
+            cli.modules = args[idx + 1];
+            return idx + 2;
+        } else if ("--timeout".equals(arg) && idx + 1 < args.length) {
+            cli.timeoutMinutes = Integer.parseInt(args[idx + 1]);
+            return idx + 2;
+        } else if ("--format".equals(arg) && idx + 1 < args.length) {
+            cli.format = args[idx + 1];
+            return idx + 2;
         }
+        return idx + 1;
+    }
 
-        if (fuzzConfig != null) {
-            runFuzz(fuzzConfig);
-        } else if (headless) {
-            runHeadless(env, target, timeoutMinutes, format);
-        } else if (tui) {
-            new AnarCryTui().start(env);
-        } else {
-            new AnarCryGui().start(env);
+    private static EnvLoader tryAutoLoadEnv() throws java.io.IOException {
+        Path dotEnv = Path.of(".env.local");
+        if (Files.isRegularFile(dotEnv)) {
+            EnvLoader env = EnvLoader.load(dotEnv.toString());
+            logEnv(env, "auto-loaded .env.local");
+            return env;
         }
+        return null;
+    }
+
+    private static void logEnv(EnvLoader env, String source) {
+        System.err.println(
+                "[env] " + source + ": target=" + env.target() + " jwt1=" + (env.jwt1().isBlank() ? "(vazio)" : "(set)")
+                        + " jwt2=" + (env.jwt2().isBlank() ? "(vazio)" : "(set)"));
+    }
+
+    private static final class CliArgs {
+        EnvLoader env;
+        boolean headless;
+        boolean tui;
+        boolean mcp;
+        int mcpPort = McpServer.DEFAULT_PORT;
+        String target;
+        String modules;
+        String format = "anarcry";
+        String fuzzConfig;
+        int timeoutMinutes = HEADLESS_TIMEOUT_MINUTES;
+    }
+
+    private static void runMcp(int port) throws Exception {
+        System.out.println("[*] AnarCry MCP Server starting on port " + port);
+        McpServer server = new McpServer(port, System.out::println);
+        server.start();
+
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            System.out.println("[~] Shutdown signal received");
+            server.close();
+        }));
+
+        try {
+            Thread.currentThread().join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        server.close();
     }
 
     private static void runFuzz(String configFile) throws Exception {
@@ -107,9 +160,26 @@ public class Main {
 
         String template = cfg.get("template").getAsString();
         AttackType attackType = AttackType.valueOf(cfg.get("attackType").getAsString());
+        List<PayloadSource> sources = parsePayloadSources(cfg.getAsJsonArray("payloads"));
 
+        FuzzEngine.FuzzConfig fuzzCfg = buildFuzzConfig(cfg, template, attackType, sources);
+
+        List<FuzzResult> results = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch done = new CountDownLatch(1);
+
+        System.err.println("[*] AnarCry Fuzzer: " + attackType + " with " + sources.size() + " payload source(s)");
+
+        FuzzEngine engine = new FuzzEngine();
+        engine.start(fuzzCfg, buildFuzzListener(results, done));
+        done.await();
+
+        String output = cfg.has("output") ? cfg.get("output").getAsString() : null;
+        writeFuzzOutput(output, results);
+        System.exit(0);
+    }
+
+    private static List<PayloadSource> parsePayloadSources(JsonArray payloadsArr) {
         List<PayloadSource> sources = new ArrayList<>();
-        JsonArray payloadsArr = cfg.getAsJsonArray("payloads");
         for (JsonElement el : payloadsArr) {
             JsonObject src = el.getAsJsonObject();
             String type = src.get("type").getAsString();
@@ -125,26 +195,25 @@ public class Main {
                 }
             }
         }
+        return sources;
+    }
 
+    private static FuzzEngine.FuzzConfig buildFuzzConfig(JsonObject cfg, String template, AttackType attackType,
+            List<PayloadSource> sources) {
         int threads = cfg.has("threads") ? cfg.get("threads").getAsInt() : 10;
         int delay = cfg.has("delay") ? cfg.get("delay").getAsInt() : 0;
         int jitter = cfg.has("jitter") ? cfg.get("jitter").getAsInt() : 0;
         int timeout = cfg.has("timeout") ? cfg.get("timeout").getAsInt() : 30;
-        String output = cfg.has("output") ? cfg.get("output").getAsString() : null;
 
         List<List<PayloadProcessor>> pipelines = new ArrayList<>();
         pipelines.add(List.of());
 
-        FuzzEngine.FuzzConfig fuzzCfg = new FuzzEngine.FuzzConfig(template, attackType, sources, pipelines, threads,
-                delay, jitter, timeout, new GrepMatcher(), null, null, null, 0);
+        return new FuzzEngine.FuzzConfig(template, attackType, sources, pipelines, threads, delay, jitter, timeout,
+                new GrepMatcher(), null, null, null, 0);
+    }
 
-        List<FuzzResult> results = Collections.synchronizedList(new ArrayList<>());
-        CountDownLatch done = new CountDownLatch(1);
-
-        System.err.println("[*] AnarCry Fuzzer: " + attackType + " with " + sources.size() + " payload source(s)");
-
-        FuzzEngine engine = new FuzzEngine();
-        engine.start(fuzzCfg, new FuzzEngine.FuzzListener() {
+    private static FuzzEngine.FuzzListener buildFuzzListener(List<FuzzResult> results, CountDownLatch done) {
+        return new FuzzEngine.FuzzListener() {
             @Override
             public void onResult(FuzzResult result) {
                 results.add(result);
@@ -171,33 +240,32 @@ public class Main {
                 System.err.println("[!] Error: " + message);
                 done.countDown();
             }
-        });
-
-        done.await();
-
-        if (output != null) {
-            if (output.endsWith(".json")) {
-                try (PrintWriter pw = new PrintWriter(new FileWriter(output))) {
-                    pw.print(new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(results));
-                }
-            } else {
-                try (PrintWriter pw = new PrintWriter(new FileWriter(output))) {
-                    pw.println("#,Payload,Status,Length,Time(ms),Error");
-                    for (FuzzResult r : results) {
-                        pw.printf("%d,%s,%d,%d,%d,%s%n", r.requestNum(), HttpRequestUtil.csvEscape(r.payloadSummary()),
-                                r.statusCode(), r.length(), r.timeMs(),
-                                HttpRequestUtil.csvEscape(r.error() != null ? r.error() : ""));
-                    }
-                }
-            }
-            System.err.println("[*] Results written to: " + output);
-        }
-
-        System.exit(0);
+        };
     }
 
-    private static void runHeadless(EnvLoader env, String targetArg, int timeoutMinutes, String format)
-            throws Exception {
+    private static void writeFuzzOutput(String output, List<FuzzResult> results) throws Exception {
+        if (output == null) {
+            return;
+        }
+        if (output.endsWith(".json")) {
+            try (PrintWriter pw = new PrintWriter(new FileWriter(output))) {
+                pw.print(new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(results));
+            }
+        } else {
+            try (PrintWriter pw = new PrintWriter(new FileWriter(output))) {
+                pw.println("#,Payload,Status,Length,Time(ms),Error");
+                for (FuzzResult r : results) {
+                    pw.printf("%d,%s,%d,%d,%d,%s%n", r.requestNum(), HttpRequestUtil.csvEscape(r.payloadSummary()),
+                            r.statusCode(), r.length(), r.timeMs(),
+                            HttpRequestUtil.csvEscape(r.error() != null ? r.error() : ""));
+                }
+            }
+        }
+        System.err.println("[*] Results written to: " + output);
+    }
+
+    private static void runHeadless(EnvLoader env, String targetArg, String modulesArg, int timeoutMinutes,
+            String format) throws Exception {
         String target = targetArg;
         String jwt1 = "";
         String jwt2 = "";
@@ -218,20 +286,25 @@ public class Main {
             target = "https://" + target;
         }
 
-        Set<String> modules = ScanOrchestrator.defaultModules();
+        Set<String> modules = resolveModules(modulesArg);
         List<Finding> findings = Collections.synchronizedList(new ArrayList<>());
         CountDownLatch done = new CountDownLatch(1);
 
-        ScanRunner runner = new ScanRunner(System.out::println, f -> {
+        // All log output goes to stderr -- stdout is reserved for structured output
+        Consumer<String> log = System.err::println;
+
+        ScanRunner runner = new ScanRunner(log, f -> {
             findings.add(f);
-            System.out.printf("[FINDING] %-8s %-16s %s%n", f.severity(), f.module(), f.title());
+            System.err.printf("[FINDING] %-8s %-16s %s%n", f.severity(), f.module(), f.title());
         });
         runner.setOnScanFinish(done::countDown);
 
         ScanContext ctx = ScanOrchestrator.buildContext(target, jwt1, jwt2, modules);
 
-        System.out.println("[*] AnarCry headless scan: " + target);
-        System.out.println("[*] Modulos: " + modules.size());
+        log.accept("[*] AnarCry headless scan: " + target);
+        log.accept("[*] Modulos (" + modules.size() + "): " + String.join(", ", modules));
+        log.accept("[*] Format: " + format);
+        log.accept("[*] Timeout: " + timeoutMinutes + " minutos");
         runner.run(ctx);
 
         boolean finished = done.await(timeoutMinutes, TimeUnit.MINUTES);
@@ -241,20 +314,96 @@ public class Main {
             System.err.println("[!] Scan timeout apos " + timeoutMinutes + " minutos");
         }
 
-        System.out.println("\n[*] " + findings.size() + " finding(s)");
-        findings.stream().sorted(Comparator.comparingInt(f -> f.severity().ordinal()))
-                .forEach(f -> System.out.printf("  %-8s [%s] %s%n", f.severity(), f.module(), f.title()));
+        System.err.println("[*] " + findings.size() + " finding(s)");
 
-        if (!findings.isEmpty()) {
-            ReportEngine engine = new ReportEngine();
-            List<Finding> snapshot = new ArrayList<>(findings);
-            String report = switch (format.toLowerCase()) {
-                case "h1" -> engine.exportH1(snapshot, target, "AnarCry Scan");
-                case "bugcrowd" -> engine.exportBugcrowd(snapshot, target);
-                case "sarif" -> engine.exportSarif(snapshot, target);
-                default -> engine.export(snapshot, target);
-            };
-            System.out.println("\n[*] Report: " + report);
+        // Output structured results to stdout
+        List<Finding> snapshot = new ArrayList<>(findings);
+        snapshot.sort(Comparator.comparingInt(f -> f.severity().ordinal()));
+
+        ReportEngine engine = new ReportEngine();
+        String output = switch (format.toLowerCase()) {
+            case "json" -> engine.toJson(snapshot);
+            case "md" -> buildMarkdownStdout(snapshot, target);
+            case "h1" -> {
+                engine.exportH1(snapshot, target, "AnarCry Scan");
+                yield engine.toJson(snapshot);
+            }
+            case "bugcrowd" -> {
+                engine.exportBugcrowd(snapshot, target);
+                yield engine.toJson(snapshot);
+            }
+            case "sarif" -> engine.generateSarifString(snapshot, target);
+            default -> engine.toJson(snapshot);
+        };
+        System.out.println(output);
+        System.out.flush();
+
+        System.exit(finished ? 0 : 2);
+    }
+
+    private static Set<String> resolveModules(String modulesArg) {
+        if (modulesArg == null || modulesArg.isBlank()) {
+            return ScanOrchestrator.defaultModules();
         }
+        Set<String> requested = new java.util.LinkedHashSet<>();
+        for (String m : modulesArg.split(",")) {
+            String trimmed = m.trim();
+            if (!trimmed.isEmpty()) {
+                if (ScanOrchestrator.ALL_MODULES.contains(trimmed)) {
+                    requested.add(trimmed);
+                } else {
+                    System.err.println("[!] Modulo desconhecido: " + trimmed + " -- disponiveis: "
+                            + String.join(", ", ScanOrchestrator.ALL_MODULES));
+                    System.exit(1);
+                }
+            }
+        }
+        if (requested.isEmpty()) {
+            System.err.println("[!] Nenhum modulo valido especificado");
+            System.exit(1);
+        }
+        return requested;
+    }
+
+    private static String buildMarkdownStdout(List<Finding> findings, String targetUrl) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("# AnarCry Headless Scan\n\n");
+        sb.append("**Target:** ").append(targetUrl).append("\n");
+        sb.append("**Findings:** ").append(findings.size()).append("\n\n");
+        if (findings.isEmpty()) {
+            sb.append("No vulnerabilities detected.\n");
+            return sb.toString();
+        }
+        appendMarkdownTable(sb, findings);
+        for (Finding f : findings) {
+            appendFindingDetail(sb, f);
+        }
+        return sb.toString();
+    }
+
+    private static void appendMarkdownTable(StringBuilder sb, List<Finding> findings) {
+        sb.append("| Severity | CVSS | CWE | Module | Endpoint | Title |\n");
+        sb.append("|----------|------|-----|--------|----------|-------|\n");
+        for (Finding f : findings) {
+            sb.append("| ").append(f.severity()).append(" | ").append(String.format("%.1f", f.cvssScore()))
+                    .append(" | ").append(f.cweId()).append(" | ").append(f.module()).append(" | ")
+                    .append(f.endpoint().replace("|", "\\|")).append(" | ").append(f.title().replace("|", "\\|"))
+                    .append(" |\n");
+        }
+        sb.append("\n");
+    }
+
+    private static void appendFindingDetail(StringBuilder sb, Finding f) {
+        sb.append("## ").append(f.module()).append(": ").append(f.title()).append("\n\n");
+        sb.append("**Severity:** ").append(f.severity()).append(" (CVSS ").append(String.format("%.1f", f.cvssScore()))
+                .append(")\n");
+        sb.append("**Endpoint:** `").append(f.endpoint()).append("`\n");
+        sb.append("**CWE:** ").append(f.cweId()).append(" -- ").append(f.cweTitle()).append("\n\n");
+        sb.append("**Evidence:**\n```\n").append(f.evidence() != null ? f.evidence() : "").append("\n```\n\n");
+        sb.append("**Impact:** ").append(f.impact() != null ? f.impact() : "").append("\n\n");
+        sb.append("**Reproduction:**\n```\n").append(f.reproduction() != null ? f.reproduction() : "")
+                .append("\n```\n\n");
+        sb.append("**Recommendation:** ").append(f.recommendation() != null ? f.recommendation() : "")
+                .append("\n\n---\n\n");
     }
 }
